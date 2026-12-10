@@ -171,6 +171,8 @@ r = child("throw new Error('uncaught one');");
 eq(/Error: uncaught one\n\s+at /.test(r.stderr) && r.status === 1, true, 'an uncaught error prints its message and stack');
 r = child("const e = new Error('nope'); e.code = 'ECODE'; console.log(e); console.log(require('util').inspect(new TypeError('plain')).split('\\n')[0]);");
 eq(/^Error: nope\n(\s+at .*\n)+\s*code: 'ECODE'\n\}\nTypeError: plain\n$/.test(r.stdout), true, 'errors print message, stack, then their properties');
+r = child("try { require('fs').readFileSync('/nonexistent/file'); } catch (e) { console.log(/\\(node:fs:\\d+/.test(e.stack)); }");
+eq(r.stdout, 'true\n', 'frames inside a core module are named for it');
 r = child("try { require('fs').readFileSync('/nonexistent/file'); } catch (e) { console.log(Object.keys(e).join()); }");
 eq(r.stdout, 'errno,code,syscall,path\n', 'a system error\'s message is not an enumerable property');
 

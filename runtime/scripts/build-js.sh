@@ -175,7 +175,10 @@ for entry in "$RUNTIME"/js/node/*; do
     # -S forces script mode (fork patch 0003). Autodetect cannot get here:
     # JS_DetectModule answers "module" for anything that parses as one, and a
     # module is strict — CommonJS must stay sloppy unless the file opts in.
-    "$BUILD/tjsc" -S -s -o "$STAGE/$name.c" -p t2__core_ "$STAGE/$name.js"
+    #
+    # -n is the name stack traces carry: `at readFileSync (node:fs:595:45)`,
+    # as Node prints it, rather than `<unnamed>`.
+    "$BUILD/tjsc" -S -s -n "node:$name" -o "$STAGE/$name.c" -p t2__core_ "$STAGE/$name.js"
 
     grep -v -e '^#include' -e 'File generated automatically' "$STAGE/$name.c" >> "$STAGE/blobs.c"
     names="$names $name"

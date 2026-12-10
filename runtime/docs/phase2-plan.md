@@ -28,8 +28,8 @@ What remains is the gate.
 
 | | Eager | Lazy |
 |---|---|---|
-| Kernel | 46,146 B | — |
-| Core modules (sixteen) | — | ~174 KB |
+| Kernel | 46,182 B | — |
+| Core modules (sixteen) | — | ~175 KB |
 
 Eleven suites pass on x86-64, on mipsel under QEMU, and — for the nine that
 need no fixture tree — **on the Tessel itself**. The cross-built binary is
@@ -54,9 +54,12 @@ still underneath in `/rom` and a factory reset brings it back.
   adds 8 ms, the first `process.stdout.write` 23 ms (it loads `node:stream`),
   and `require('tessel')` brings it to 341 ms.
 
-Not yet done on the board: flashing an image built with the package in
-`runtime/openwrt/`. A sysupgrade replaces the overlay, and with it the SSH key
-and Wi-Fi configuration that are currently the only working way in.
+The firmware image builds with it ([firmware.md](firmware.md)):
+`runtime/openwrt/t2-node` in place of the `node` package gives a 15,466,500-byte
+sysupgrade image against 16,777,220 with Node 8.11.3, with `/usr/bin/node` in
+its root byte-identical to the cross-built binary. **That image has not been
+flashed.** Writing it is a one-way operation on the firmware partition and
+waits for a decision.
 
 ### On the board, 2026-12-09
 
