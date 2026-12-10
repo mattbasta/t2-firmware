@@ -37,6 +37,12 @@ int main(int argc, char **argv) {
 
     int exit_code = TJS_Run(qrt);
 
+    /* Release whatever is still holding a handle open — an unref'd timer or
+     * socket the script left pending, which is normal. TJS_FreeRuntime then
+     * drains the loop while the engine is still alive, so their close callbacks
+     * and finalizers run in order. */
+    t2_teardown_all();
+
     TJS_FreeRuntime(qrt);
 
     return exit_code;

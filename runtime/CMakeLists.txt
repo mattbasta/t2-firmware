@@ -20,6 +20,7 @@ add_executable(t2-node
     src/fs.c
     src/constants.c
     src/net.c
+    src/timers.c
     src/bundles/entry.c
     src/bundles/core_modules.c
 )

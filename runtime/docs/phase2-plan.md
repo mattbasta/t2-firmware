@@ -302,7 +302,7 @@ From the Phase 1 list ([phase1-plan.md §5a](phase1-plan.md)):
 | `process.stdout`/`stderr` are not Writable streams | Step 5, now that `stream` exists |
 | `process` is not an `instanceof EventEmitter` | Step 5 — the bootstrap re-bases it once the loader is up |
 | `process.memoryUsage()` returns zeros | A native over `uv_resident_set_memory()` |
-| `setImmediate` is `setTimeout(fn, 0)` | A `uv_check` handle — and the board's reset path polls on it |
+| `setImmediate` is `setTimeout(fn, 0)` | **Done** — a `uv_check` handle, with Node's `Timeout` and `Immediate` objects on first-party timer handles (`runtime/src/timers.c`). Pulled forward when Node's own tests showed `setTimeout(...).unref()` threw. |
 
 `process.nextTick` ordering inside later turns, and `util.inspect` fidelity, stay
 open: neither has produced a symptom, and both cost more than they currently

@@ -15,6 +15,12 @@
 const kCustomInspect = Symbol.for('nodejs.util.inspect.custom');
 const kPromisify = Symbol.for('nodejs.util.promisify.custom');
 
+// A few core callbacks carry more than one result — fs.read's is (err,
+// bytesRead, buffer) — and Node's promisify resolves those to an object with
+// named fields. Node marks them with a private symbol; this is ours. Registered
+// rather than exported so fs can set it without requiring util.
+const kPromisifyArgs = Symbol.for('t2.util.promisify.args');
+
 function isObject(value) {
     return value !== null && typeof value === 'object';
 }
@@ -233,11 +239,21 @@ function promisify(original) {
         return original[kPromisify];
     }
 
+    const argNames = original[kPromisifyArgs];
+
     function promisified(...args) {
         return new Promise((resolve, reject) => {
             original.call(this, ...args, (err, ...values) => {
                 if (err) {
                     reject(err);
+                } else if (argNames) {
+                    const result = {};
+
+                    argNames.forEach((name, index) => {
+                        result[name] = values[index];
+                    });
+
+                    resolve(result);
                 } else {
                     resolve(values[0]);
                 }

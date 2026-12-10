@@ -55,10 +55,72 @@ function isIP(value) {
     return 0;
 }
 
+// Node's "Received ..." suffix; see the same helper in fs.js for why it is local.
+function describeReceived(value) {
+    if (value === null || value === undefined) {
+        return ` Received ${value}`;
+    }
+
+    if (typeof value === 'function') {
+        return ` Received function ${value.name}`;
+    }
+
+    if (typeof value === 'object') {
+        return value.constructor && value.constructor.name
+            ? ` Received an instance of ${value.constructor.name}`
+            : ' Received an object';
+    }
+
+    const shown = typeof value === 'string' ? `'${value}'` : String(value);
+
+    return ` Received type ${typeof value} (${shown})`;
+}
+
 function invalidArg(name, expected, actual) {
-    const err = new TypeError(`The "${name}" argument must be of type ${expected}. Received ${typeof actual}`);
+    const err = new TypeError(`The "${name}" argument must be of type ${expected}.${describeReceived(actual)}`);
 
     err.code = 'ERR_INVALID_ARG_TYPE';
+
+    return err;
+}
+
+// A port is an integer in [0, 65535], as a number or a numeric string. Checked
+// here because the handle would not refuse a bad one: it takes the low sixteen
+// bits, so port 99999 silently became a connection to port 34463.
+function validatePort(port, name = 'Port') {
+    const ok =
+        (typeof port === 'number' || (typeof port === 'string' && port.trim().length > 0)) &&
+        +port === (+port >>> 0) &&
+        +port <= 0xffff;
+
+    if (!ok) {
+        const shown = typeof port === 'string' ? `'${port}'` : String(port);
+        const err = new RangeError(`${name} should be >= 0 and < 65536. Received type ${typeof port} (${shown}).`);
+
+        err.code = 'ERR_SOCKET_BAD_PORT';
+
+        throw err;
+    }
+
+    return +port;
+}
+
+// Node's net errors name the endpoint: "connect ECONNREFUSED 127.0.0.1:80",
+// with address and port as properties. Era code prints the message and modern
+// code reads the properties.
+function withEndpoint(err, syscall, address, port, detailed) {
+    const where = port === undefined || port === null ? address : `${address}:${port}`;
+
+    // The primitive's message is "CODE: description, syscall".
+    const description = err.message.slice(err.code.length + 2, err.message.lastIndexOf(', '));
+
+    err.message = detailed ? `${syscall} ${err.code}: ${description} ${where}` : `${syscall} ${err.code} ${where}`;
+    err.syscall = syscall;
+    err.address = address;
+
+    if (port !== undefined && port !== null) {
+        err.port = port;
+    }
 
     return err;
 }
@@ -155,6 +217,20 @@ class Socket extends Duplex {
             throw invalidArg('options', 'object', options);
         }
 
+        // Validate before anything is scheduled, so a bad port is an error at
+        // the call rather than a connection to somewhere else.
+        if (!options.path) {
+            if (options.port === undefined) {
+                const err = new TypeError('The "options" or "port" or "path" argument must be specified');
+
+                err.code = 'ERR_MISSING_ARGS';
+
+                throw err;
+            }
+
+            options = { ...options, port: validatePort(options.port) };
+        }
+
         if (connectListener) {
             this.once('connect', connectListener);
         }
@@ -163,7 +239,7 @@ class Socket extends Duplex {
 
         if (options.path) {
             this._handle = binding.pipe();
-            this._connectHandle(options.path, 0);
+            this._connectHandle(options.path, undefined);
         } else if (isIP(options.host ?? '') !== 0) {
             this._handle = binding.tcp();
             this._connectHandle(options.host, options.port);
@@ -197,7 +273,7 @@ class Socket extends Duplex {
             this.connecting = false;
 
             if (err) {
-                this.destroy(err);
+                this.destroy(withEndpoint(err, 'connect', String(target), port, false));
 
                 return;
             }
@@ -435,7 +511,23 @@ class Socket extends Duplex {
     // Node's socket timeout is an inactivity timer that only emits — it does not
     // close the socket. Era code relies on being the one to decide.
     setTimeout(msecs, callback) {
-        if (callback) {
+        if (typeof msecs !== 'number') {
+            throw invalidArg('msecs', 'number', msecs);
+        }
+
+        if (!(msecs >= 0) || !Number.isFinite(msecs)) {
+            const err = new RangeError(`The value of "msecs" is out of range. It must be a non-negative finite number. Received ${msecs}`);
+
+            err.code = 'ERR_OUT_OF_RANGE';
+
+            throw err;
+        }
+
+        if (callback !== undefined) {
+            if (typeof callback !== 'function') {
+                throw invalidArg('callback', 'function', callback);
+            }
+
             this.once('timeout', callback);
         }
 
@@ -538,11 +630,15 @@ class Server extends EventEmitter {
         const callback = args.find(a => typeof a === 'function');
 
         if (typeof options === 'number') {
-            options = { port: options, host: typeof args[1] === 'string' ? args[1] : '0.0.0.0' };
+            options = { port: options, host: typeof args[1] === 'string' ? args[1] : undefined };
         } else if (typeof options === 'string') {
             options = { path: options };
         } else if (typeof options !== 'object' || options === null) {
             options = { port: 0 };
+        }
+
+        if (!options.path && options.port !== undefined && options.port !== null) {
+            options = { ...options, port: validatePort(options.port, 'options.port') };
         }
 
         const backlog = args.find((a, i) => i > 0 && typeof a === 'number') ?? options.backlog ?? 511;
@@ -551,22 +647,37 @@ class Server extends EventEmitter {
             this.once('listening', callback);
         }
 
-        try {
-            if (options.path) {
-                this._handle = binding.pipe();
-                this._handle.bind(options.path, 0);
-            } else {
-                this._handle = binding.tcp();
-                this._handle.bind(options.host ?? '0.0.0.0', options.port ?? 0);
-            }
+        // With no host, Node listens on the unspecified IPv6 address, which on
+        // Linux accepts IPv4 too — so "localhost" reaches the server whichever
+        // family it resolves to — and falls back to IPv4 only where there is no
+        // IPv6 at all.
+        const candidates = options.path ? [options.path] : options.host ? [options.host] : ['::', '0.0.0.0'];
+        const port = options.path ? undefined : options.port ?? 0;
+        let failure;
 
-            this._handle.listen(backlog, guard(err => this._onConnection(err)));
-        } catch (err) {
+        for (const address of candidates) {
+            const handle = options.path ? binding.pipe() : binding.tcp();
+
+            try {
+                handle.bind(address, port ?? 0);
+                handle.listen(backlog, guard(err => this._onConnection(err)));
+                this._handle = handle;
+                failure = undefined;
+
+                break;
+            } catch (err) {
+                // The handle exists whether or not bind succeeded; an unclosed
+                // one would sit in the loop for the life of the process.
+                handle.close();
+                failure = withEndpoint(err, 'listen', address, port, true);
+            }
+        }
+
+        if (failure) {
             // Node reports a bind failure through 'error', not by throwing out
             // of listen(): the call is asynchronous in shape even when the
             // failure is immediate.
-            this._handle = null;
-            process.nextTick(() => this.emit('error', err));
+            process.nextTick(() => this.emit('error', failure));
 
             return this;
         }

@@ -260,6 +260,48 @@ throws(() => fs.rmdirSync(path.join(dir, 'sub')), 'ENOTEMPTY', 'rmdirSync on a n
 fs.rmSync(path.join(dir, 'sub'), { recursive: true });
 eq(fs.existsSync(path.join(dir, 'sub')), false, 'rmSync removed the subtree');
 
+// --- arguments are checked, not coerced --------------------------------------
+//
+// Each of these was once *accepted*. The mode one is the reason this section
+// exists: chmodSync(path, 'bogus') quietly set a file to mode 000.
+
+const vfile = path.join(dir, 'validate.txt');
+
+fs.writeFileSync(vfile, 'v');
+
+throws(() => fs.chmodSync(vfile, 'bogus'), 'ERR_INVALID_ARG_VALUE', 'chmodSync rejects a non-octal string');
+eq(fs.statSync(vfile).mode & 0o777, fs.statSync(file).mode & 0o777, 'and leaves the file mode alone');
+throws(() => fs.chmodSync(vfile, {}), 'ERR_INVALID_ARG_TYPE', 'chmodSync rejects an object mode');
+throws(() => fs.chmodSync(vfile, -1), 'ERR_OUT_OF_RANGE', 'chmodSync rejects a negative mode');
+fs.chmodSync(vfile, '644');
+eq(fs.statSync(vfile).mode & 0o777, 0o644, 'chmodSync accepts an octal string');
+
+throws(() => fs.openSync('a\u0000b', 'r'), 'ERR_INVALID_ARG_VALUE', 'a path with a NUL byte is rejected up front');
+throws(() => fs.openSync(vfile, 'r', 'bogus'), 'ERR_INVALID_ARG_VALUE', 'openSync rejects a bad mode');
+throws(() => fs.mkdtempSync(123), 'ERR_INVALID_ARG_TYPE', 'mkdtempSync rejects a non-string prefix');
+throws(() => fs.mkdirSync(path.join(dir, 'vm'), { recursive: 'yes' }), 'ERR_INVALID_ARG_TYPE',
+    'mkdirSync rejects a non-boolean recursive');
+throws(() => fs.readFileSync(vfile, 'bogus-encoding'), 'ERR_INVALID_ARG_VALUE', 'a bogus encoding is rejected');
+throws(() => fs.readFileSync(vfile, { encoding: 'nope' }), 'ERR_INVALID_ARG_VALUE', 'in the options form too');
+throws(() => fs.closeSync('1'), 'ERR_INVALID_ARG_TYPE', 'a string is not a file descriptor');
+throws(() => fs.closeSync(-1), 'ERR_OUT_OF_RANGE', 'nor is a negative number');
+throws(() => fs.closeSync(1.5), 'ERR_OUT_OF_RANGE', 'nor a fraction');
+throws(() => fs.ftruncateSync(0, 'x'), 'ERR_INVALID_ARG_TYPE', 'ftruncateSync rejects a non-number length');
+throws(() => fs.copyFileSync(vfile, vfile + '2', 99), 'ERR_OUT_OF_RANGE', 'copyFileSync rejects an unknown mode');
+throws(() => fs.accessSync(vfile, 99), 'ERR_OUT_OF_RANGE', 'accessSync rejects an unknown mode');
+throws(() => fs.chownSync(vfile, 'root', 0), 'ERR_INVALID_ARG_TYPE', 'chownSync rejects a non-numeric uid');
+
+const vfd = fs.openSync(vfile, 'r');
+
+throws(() => fs.readSync(vfd, Buffer.alloc(4), -1, 1, 0), 'ERR_OUT_OF_RANGE', 'readSync rejects a negative offset');
+throws(() => fs.readSync(vfd, Buffer.alloc(4), 0, 99, 0), 'ERR_OUT_OF_RANGE', 'readSync rejects a length past the buffer');
+throws(() => fs.readSync(vfd, Buffer.alloc(4), 0, 1, 'start'), 'ERR_INVALID_ARG_TYPE', 'readSync rejects a string position');
+throws(() => fs.readSync(vfd, 'not a buffer'), 'ERR_INVALID_ARG_TYPE', 'readSync rejects a non-buffer');
+fs.closeSync(vfd);
+
+throws(() => fs.stat(vfile), 'ERR_INVALID_ARG_TYPE', 'an async call with no callback throws');
+throws(() => fs.chmod(vfile, 'bogus', () => {}), 'ERR_INVALID_ARG_VALUE', 'async forms validate synchronously');
+
 // --- the callback surface ---------------------------------------------------
 
 const rejects = async (promise, code, label) => {
@@ -513,6 +555,29 @@ async function asyncTests() {
     });
 
     eq(fs.readFileSync(path.join(adir, 'piped.txt'), 'utf8'), 'hello world', 'read stream pipes into write stream');
+
+    // --- util.promisify --------------------------------------------------------
+    // Callbacks with two results resolve to an object, and fs.exists — whose
+    // callback has no error argument at all — resolves rather than rejects.
+    const util = require('util');
+    const pfd = fs.openSync(afile, 'r');
+    const pread = await util.promisify(fs.read)(pfd, Buffer.alloc(5), 0, 5, 0);
+
+    eq(Object.keys(pread).join(), 'bytesRead,buffer', 'promisify(fs.read) resolves to { bytesRead, buffer }');
+    eq(pread.bytesRead, 5, 'promisify(fs.read).bytesRead');
+    eq(pread.buffer.toString(), 'hello', 'promisify(fs.read).buffer');
+    fs.closeSync(pfd);
+
+    const pwfd = fs.openSync(path.join(adir, 'pw.txt'), 'w');
+    const pwrite = await util.promisify(fs.write)(pwfd, Buffer.from('abc'));
+
+    eq(Object.keys(pwrite).join(), 'bytesWritten,buffer', 'promisify(fs.write) resolves to { bytesWritten, buffer }');
+    eq(pwrite.bytesWritten, 3, 'promisify(fs.write).bytesWritten');
+    fs.closeSync(pwfd);
+
+    eq(await util.promisify(fs.exists)(afile), true, 'promisify(fs.exists) resolves true');
+    eq(await util.promisify(fs.exists)(path.join(adir, 'nope')), false, 'promisify(fs.exists) resolves false');
+    eq((await util.promisify(fs.stat)(afile)).isFile(), true, 'ordinary callbacks still promisify');
 
     // --- vectored I/O ---------------------------------------------------------
     const vfd = await call(fs.open, path.join(adir, 'vec.txt'), 'w');

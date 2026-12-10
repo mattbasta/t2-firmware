@@ -25,6 +25,25 @@ void t2_register_fs(JSContext *ctx, JSValue natives);
 void t2_fill_constants(JSContext *ctx, JSValue obj);
 void t2_register_constants(JSContext *ctx, JSValue natives);
 
+/* Things that hold a libuv handle open and a GC-invisible reference to their
+ * own wrapper — armed timers, open sockets. They register here so main() can
+ * release them all before the runtime is freed: otherwise a script that ends
+ * with an unref'd timer or socket still pending (which is the entire point of
+ * unref) leaves handles open and wrappers uncollectable at exit. */
+typedef struct t2_live {
+    struct t2_live *prev;
+    struct t2_live *next;
+    void (*teardown)(struct t2_live *);
+} t2_live_t;
+
+void t2_live_add(t2_live_t *item);
+void t2_live_remove(t2_live_t *item);
+void t2_teardown_all(void);
+
+/* Timer and immediate handles behind setTimeout/setInterval/setImmediate. See
+ * runtime/src/timers.c. */
+void t2_register_timers(JSContext *ctx, JSValue natives);
+
 /* The libuv stream handles behind node:net — pipes and TCP, plus name
  * resolution. See runtime/src/net.c. */
 void t2_register_net(JSContext *ctx, JSValue natives);

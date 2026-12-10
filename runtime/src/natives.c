@@ -69,6 +69,41 @@ JSValue t2_throw_uv(JSContext *ctx, int r, const char *syscall, const char *path
     return t2_throw_uv2(ctx, r, syscall, path, NULL);
 }
 
+/* The registry of live handles; see t2.h. A plain intrusive list — one runtime
+ * per process, and everything on it is added and removed on the loop thread. */
+static t2_live_t t2_live_head = { &t2_live_head, &t2_live_head, NULL };
+
+void t2_live_add(t2_live_t *item) {
+    item->prev = t2_live_head.prev;
+    item->next = &t2_live_head;
+    t2_live_head.prev->next = item;
+    t2_live_head.prev = item;
+}
+
+void t2_live_remove(t2_live_t *item) {
+    if (!item->next) {
+        return;
+    }
+
+    item->prev->next = item->next;
+    item->next->prev = item->prev;
+    item->prev = NULL;
+    item->next = NULL;
+}
+
+void t2_teardown_all(void) {
+    /* Each teardown removes its own entry, so keep taking the first. */
+    while (t2_live_head.next != &t2_live_head) {
+        t2_live_t *item = t2_live_head.next;
+
+        item->teardown(item);
+
+        if (t2_live_head.next == item) {
+            t2_live_remove(item); /* a teardown that forgot; do not spin */
+        }
+    }
+}
+
 /* A callback invoked from inside a libuv callback has nowhere to throw. The JS
  * layer wraps everything it installs and routes exceptions to
  * process.on('uncaughtException'), so reaching this means the wrapper itself
@@ -490,6 +525,7 @@ void t2_register_natives(JSContext *ctx) {
     t2_register_fs(ctx, natives);
     t2_register_constants(ctx, natives);
     t2_register_net(ctx, natives);
+    t2_register_timers(ctx, natives);
 
     JS_SetPropertyStr(ctx, global, "__t2native", natives);
 

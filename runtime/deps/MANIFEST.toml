@@ -216,8 +216,8 @@ intake = "dev-tool"
 upstream = "https://github.com/nodejs/node"
 spdx = "MIT"
 status = "active"
-version = "v26.5.0"
-notes = "Node's own test/parallel, test/common and test/fixtures, run against this runtime by runtime/test/node-suite/run.py. Test-time only and never vendored: fetch.sh pulls the sha256-verified source tarball from nodejs.org into a gitignored tree, exactly as the era-package corpus fetches from npm. Passes the Tier D litmus test — deleting it changes not one byte of the binary. Pinned to v26.5.0 because that is the release the differential suites in runtime/test are checked against; an older Node's tests report failures where we are right and the test is simply older. Node's test/common cannot load here (it requires child_process, worker_threads, crypto, cluster and async_hooks up front), so runtime/test/node-suite/shim/ supplies a first-party stand-in — a reimplementation of an interface, not a copy, and so not a harvest."
+version = "v26.13.1"
+notes = "Node's own test/parallel, test/common and test/fixtures, run against this runtime by runtime/test/node-suite/run.py. Test-time only and never vendored: fetch.sh pulls the sha256-verified source tarball from nodejs.org into a gitignored tree, exactly as the era-package corpus fetches from npm. Passes the Tier D litmus test — deleting it changes not one byte of the binary. Pinned to the release the differential suites in runtime/test are checked against (whatever `node` is on the development machine — re-pin when that moves); an older Node's tests report failures where we are right and the test is simply older. Node's test/common cannot load here (it requires child_process, worker_threads, crypto, cluster and async_hooks up front), so runtime/test/node-suite/shim/ supplies a first-party stand-in — a reimplementation of an interface, not a copy, and so not a harvest."
 
 # ── Tombstones — denied dependencies ─────────────────────────────────────────
 

@@ -11,6 +11,7 @@ import nodePath from 'tjs:path';
 import { Buffer, SlowBuffer, kMaxLength } from './buffer.js';
 import { Module, coreModuleNames, defineCore, defineCoreAlias, defineLazyCore, definePending, makeRequire, runMain, setNative } from './module.js';
 import { createProcess, drainTicks, handleUncaught } from './process.js';
+import { installTimers } from './timers.js';
 
 const native = globalThis.__t2native;
 
@@ -41,14 +42,7 @@ function registerCoreModules() {
     defineCore('module', Module);
     defineCore('process', process);
     defineCore('console', console);
-    defineCore('timers', {
-        setTimeout,
-        clearTimeout,
-        setInterval,
-        clearInterval,
-        setImmediate,
-        clearImmediate
-    });
+    defineCore('timers', nodeTimers);
 
     // Everything under runtime/js/node/ is available by name, but stays as
     // undeserialized bytecode until required.
@@ -123,6 +117,8 @@ function omitted(subject, reason) {
     };
 }
 
+let nodeTimers;
+
 function installGlobals() {
     Object.defineProperty(globalThis, 'Buffer', {
         value: Buffer,
@@ -137,14 +133,9 @@ function installGlobals() {
         configurable: true
     });
 
-    // txiki has no setImmediate. Node runs it in the loop's check phase; a zero
-    // timeout is the nearest thing available here, which means it lands after
-    // pending I/O callbacks rather than before some of them. Revisit if the
-    // difference ever bites — a uv_check handle would be exact.
-    if (typeof globalThis.setImmediate !== 'function') {
-        globalThis.setImmediate = (fn, ...args) => setTimeout(fn, 0, ...args);
-        globalThis.clearImmediate = handle => clearTimeout(handle);
-    }
+    // Node's timers, replacing txiki's: those return numbers and cannot be
+    // unref'd, and setImmediate did not exist at all. See runtime/js/timers.js.
+    nodeTimers = installTimers(native, handleUncaught, drainTicks);
 
     // `global` is current Node and used everywhere; GLOBAL and root were removed
     // in Node 12 and era code still reaches for them.

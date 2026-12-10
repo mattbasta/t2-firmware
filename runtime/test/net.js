@@ -33,6 +33,29 @@ eq(typeof net.Socket, 'function', 'net.Socket');
 eq(typeof net.Server, 'function', 'net.Server');
 eq(net.connect === net.createConnection, true, 'net.connect aliases createConnection');
 
+// --- arguments are checked, not coerced --------------------------------------
+// A bad port used to be truncated to sixteen bits and connected to.
+
+const throwsCode = (fn, code, label) => {
+    try {
+        fn();
+        fail++;
+        console.log('FAIL', label, '-> did not throw');
+    } catch (err) {
+        eq(err.code, code, label);
+    }
+};
+
+throwsCode(() => net.connect({ port: 99999 }), 'ERR_SOCKET_BAD_PORT', 'connect rejects a port above 65535');
+throwsCode(() => net.connect({ port: 'abc' }), 'ERR_SOCKET_BAD_PORT', 'connect rejects a non-numeric port');
+throwsCode(() => net.connect({ port: -1 }), 'ERR_SOCKET_BAD_PORT', 'connect rejects a negative port');
+throwsCode(() => net.connect({ port: 1.5 }), 'ERR_SOCKET_BAD_PORT', 'connect rejects a fractional port');
+throwsCode(() => net.connect({}), 'ERR_MISSING_ARGS', 'connect needs a port or a path');
+throwsCode(() => net.createServer().listen({ port: -1 }), 'ERR_SOCKET_BAD_PORT', 'listen rejects a bad port');
+throwsCode(() => new net.Socket().setTimeout('soon'), 'ERR_INVALID_ARG_TYPE', 'setTimeout rejects a string');
+throwsCode(() => new net.Socket().setTimeout(-1), 'ERR_OUT_OF_RANGE', 'setTimeout rejects a negative duration');
+throwsCode(() => new net.Socket().setTimeout(10, 'cb'), 'ERR_INVALID_ARG_TYPE', 'setTimeout rejects a non-function callback');
+
 const dir = fs.mkdtempSync('/tmp/t2net-');
 
 function once(emitter, event) {
@@ -186,6 +209,59 @@ async function errorPaths() {
     eq(writeErr instanceof Error, true, 'writing to a destroyed socket reports an error');
 }
 
+async function endpointErrors() {
+    // Node's net errors name the endpoint, in the message and as properties.
+    const refused = await once(net.connect(1, '127.0.0.1'), 'error');
+
+    eq(refused.code, 'ECONNREFUSED', 'connecting to a closed port is refused');
+    eq(refused.syscall, 'connect', 'the error names the syscall');
+    eq(refused.address, '127.0.0.1', 'the error carries the address');
+    eq(refused.port, 1, 'the error carries the port');
+    eq(refused.message, 'connect ECONNREFUSED 127.0.0.1:1', 'and the message reads as Node\'s does');
+
+    const first = net.createServer();
+
+    first.listen(0, '127.0.0.1');
+    await once(first, 'listening');
+
+    const second = net.createServer();
+
+    second.listen(first.address().port, '127.0.0.1');
+
+    const inUse = await once(second, 'error');
+
+    eq(inUse.code, 'EADDRINUSE', 'listening on a taken port reports EADDRINUSE');
+    eq(inUse.syscall, 'listen', 'as a listen error');
+    eq(inUse.port, first.address().port, 'carrying the port');
+    eq(inUse.message.startsWith('listen EADDRINUSE: address already in use 127.0.0.1:'), true,
+        `with Node's message (${inUse.message})`);
+
+    const closed = once(first, 'close');
+
+    first.close();
+    await closed;
+
+    // With no host, a server is reachable over either address family.
+    const any = net.createServer(conn => conn.end('any'));
+
+    any.listen(0);
+    await once(any, 'listening');
+
+    for (const host of ['127.0.0.1', 'localhost']) {
+        const chunks = [];
+        const client = net.connect(any.address().port, host);
+
+        client.on('data', chunk => chunks.push(chunk.toString()));
+        await once(client, 'close');
+        eq(chunks.join(''), 'any', `a host-less server answers on ${host}`);
+    }
+
+    const anyClosed = once(any, 'close');
+
+    any.close();
+    await anyClosed;
+}
+
 async function halfOpen() {
     const sockPath = path.join(dir, 'half.sock');
     const server = net.createServer({ allowHalfOpen: true }, conn => {
@@ -277,6 +353,7 @@ async function main() {
     await tcpRoundTrip();
     await hostnameResolution();
     await errorPaths();
+    await endpointErrors();
     await halfOpen();
     await eventOrdering();
     await largeTransfer();

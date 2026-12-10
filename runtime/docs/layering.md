@@ -60,6 +60,18 @@ been written in JS it would have been correct on every development machine and
 silently wrong on the board. It lives in `constants.c` and is read from the
 target's headers at compile time.
 
+## Arguments are validated above the boundary, because C will not
+
+The primitives coerce whatever they are handed, the way C does: `JS_ToInt32` of
+`"bogus"` is 0, and a port of 99999 keeps its low sixteen bits. That is the right
+behavior for a primitive and the wrong one for an API, so **every argument is
+checked in JS before it crosses**. This is not about matching Node's error
+codes. Without it a typo is not rejected, it is acted on:
+`fs.chmodSync(path, "bogus")` set a file to mode 000, and
+`net.connect({ port: 99999 })` connected to port 34463. Both were found by
+running Node's own tests, and the first one found itself — the probe script
+that called it could no longer be read.
+
 ## The obligation always sits on the same side
 
 A contract you have to remember is a bug waiting to be written, so where this

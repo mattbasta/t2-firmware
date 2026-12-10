@@ -24,14 +24,113 @@ const constants = binding.constants;
 
 // The primitives throw Node-shaped errors already (code, errno, syscall, path).
 // These are the ones raised before we reach a syscall at all.
+// Node's "Received ..." suffix, which era and modern code alike print and which
+// its own tests compare. Kept local: requiring util here would make every
+// require('fs') deserialize it.
+function describeReceived(value) {
+    if (value === null || value === undefined) {
+        return ` Received ${value}`;
+    }
+
+    if (typeof value === 'function') {
+        return ` Received function ${value.name}`;
+    }
+
+    if (typeof value === 'object') {
+        return value.constructor && value.constructor.name
+            ? ` Received an instance of ${value.constructor.name}`
+            : ' Received an object';
+    }
+
+    let shown = typeof value === 'string' ? `'${value}'` : String(value);
+
+    if (shown.length > 28) {
+        shown = `${shown.slice(0, 25)}...`;
+    }
+
+    return ` Received type ${typeof value} (${shown})`;
+}
+
 function invalidArg(name, expected, actual) {
-    const err = new TypeError(
-        `The "${name}" argument must be of type ${expected}. Received ${typeof actual}`
-    );
+    const err = new TypeError(`The "${name}" argument must be of type ${expected}.${describeReceived(actual)}`);
 
     err.code = 'ERR_INVALID_ARG_TYPE';
 
     return err;
+}
+
+function invalidValue(name, value, reason) {
+    const shown = typeof value === 'string' ? `'${value}'` : String(value);
+    const err = new TypeError(`The argument '${name}' ${reason}. Received ${shown}`);
+
+    err.code = 'ERR_INVALID_ARG_VALUE';
+
+    return err;
+}
+
+function outOfRange(name, range, value) {
+    const err = new RangeError(`The value of "${name}" is out of range. It must be ${range}. Received ${value}`);
+
+    err.code = 'ERR_OUT_OF_RANGE';
+
+    return err;
+}
+
+// --- validation ---------------------------------------------------------------
+//
+// The primitives in runtime/src/fs.c coerce whatever they are handed, the way C
+// does: a mode of "bogus" becomes 0, a port of 99999 wraps. So every argument
+// is checked here first. This is not pedantry about error codes — without it a
+// typo is not rejected, it is *acted on*: fs.chmodSync(path, "bogus") quietly
+// set a file to mode 000 before these existed.
+
+function validateInteger(value, name, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER) {
+    if (typeof value !== 'number') {
+        throw invalidArg(name, 'number', value);
+    }
+
+    if (!Number.isInteger(value)) {
+        throw outOfRange(name, 'an integer', value);
+    }
+
+    if (value < min || value > max) {
+        throw outOfRange(name, `>= ${min} && <= ${max}`, value);
+    }
+
+    return value;
+}
+
+function validateBoolean(value, name) {
+    if (typeof value !== 'boolean') {
+        throw invalidArg(name, 'boolean', value);
+    }
+
+    return value;
+}
+
+// A mode is a number or an octal string, as Node has always allowed.
+function parseMode(value, name, fallback) {
+    if (value === undefined || value === null) {
+        if (fallback !== undefined) {
+            return fallback;
+        }
+    }
+
+    if (typeof value === 'string') {
+        if (!/^[0-7]+$/.test(value)) {
+            throw invalidValue(name, value, 'must be a 32-bit unsigned integer or an octal string');
+        }
+
+        return parseInt(value, 8);
+    }
+
+    return validateInteger(value, name, 0, 2 ** 32 - 1);
+}
+
+function validateEncoding(encoding) {
+    if (encoding !== null && encoding !== undefined && encoding !== 'buffer' && !Buffer.isEncoding(encoding)) {
+        throw invalidValue('encoding', encoding, 'is invalid encoding');
+    }
 }
 
 function nodeError(code, message, syscall, path) {
@@ -48,6 +147,11 @@ function nodeError(code, message, syscall, path) {
 
 function getPath(value, name = 'path') {
     if (typeof value === 'string') {
+        // C strings end at the first NUL, so "a\0b" would silently open "a".
+        if (value.includes('\u0000')) {
+            throw invalidValue(name, value, 'must be a string, Uint8Array, or URL without null bytes');
+        }
+
         return value;
     }
 
@@ -76,11 +180,23 @@ function getOptions(options, defaults) {
         return defaults;
     }
 
+    // Only functions that take an encoding check it: fs.stat(path, 'foo', cb)
+    // is fine on Node, because stat has no encoding to get wrong.
+    const takesEncoding = defaults !== undefined && 'encoding' in defaults;
+
     if (typeof options === 'string') {
+        if (takesEncoding) {
+            validateEncoding(options);
+        }
+
         return { ...defaults, encoding: options };
     }
 
     if (typeof options === 'object') {
+        if (takesEncoding) {
+            validateEncoding(options.encoding);
+        }
+
         return { ...defaults, ...options };
     }
 
@@ -134,11 +250,36 @@ function stringToFlags(flags) {
 }
 
 function getFd(value) {
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-        throw invalidArg('fd', 'number', value);
+    return validateInteger(value, 'fd', 0, 2 ** 31 - 1);
+}
+
+// offset/length/position for read and write, checked against the buffer the way
+// Node checks them, so a bad range is an ERR_OUT_OF_RANGE at the call site
+// rather than whatever the binding makes of it.
+function validateRange(offset, length, byteLength) {
+    validateInteger(offset, 'offset', 0);
+
+    if (offset > byteLength) {
+        throw outOfRange('offset', `<= ${byteLength}`, offset);
     }
 
-    return value;
+    validateInteger(length, 'length', 0);
+
+    if (length > byteLength - offset) {
+        throw outOfRange('length', `<= ${byteLength - offset}`, length);
+    }
+}
+
+function validatePosition(position) {
+    if (position === null || position === undefined) {
+        return -1;
+    }
+
+    if (typeof position === 'bigint') {
+        return Number(position);
+    }
+
+    return validateInteger(position, 'position', -1);
 }
 
 // --- callback plumbing ------------------------------------------------------
@@ -172,7 +313,11 @@ function optionsAndCallback(options, callback, defaults) {
         return [defaults, getCallback(options)];
     }
 
-    return [getOptions(options, defaults), getCallback(callback)];
+    // The callback first, as Node does: a missing one is the error to report
+    // even when the options are also wrong.
+    const cb = getCallback(callback);
+
+    return [getOptions(options, defaults), cb];
 }
 
 // --- Stats ------------------------------------------------------------------
@@ -287,8 +432,8 @@ class Dirent {
 
 // --- descriptors ------------------------------------------------------------
 
-function openSync(path, flags, mode = 0o666) {
-    return binding.open(getPath(path), stringToFlags(flags), mode);
+function openSync(path, flags, mode) {
+    return binding.open(getPath(path), stringToFlags(flags), parseMode(mode, 'mode', 0o666));
 }
 
 function closeSync(fd) {
@@ -301,11 +446,15 @@ function readSync(fd, buffer, offset, length, position) {
         ({ offset, length, position } = offset);
     }
 
-    offset = offset ?? 0;
-    length = length ?? buffer.byteLength - offset;
-    position = position ?? -1;
+    getFd(fd);
 
-    return binding.read(getFd(fd), toUint8Array(buffer), offset, length, position);
+    const bytes = toUint8Array(buffer);
+
+    offset = offset ?? 0;
+    length = length ?? bytes.byteLength - offset;
+    validateRange(offset, length, bytes.byteLength);
+
+    return binding.read(fd, bytes, offset, length, validatePosition(position));
 }
 
 function writeSync(fd, data, offsetOrPosition, lengthOrEncoding, position) {
@@ -316,16 +465,21 @@ function writeSync(fd, data, offsetOrPosition, lengthOrEncoding, position) {
     // exactly as Node distinguishes them: by the type of the second argument.
     if (typeof data === 'string') {
         const encoding = lengthOrEncoding ?? 'utf8';
+
+        validateEncoding(encoding);
+
         const bytes = Buffer.from(data, encoding);
 
-        return binding.write(fd, bytes, 0, bytes.length, offsetOrPosition ?? -1);
+        return binding.write(fd, bytes, 0, bytes.length, validatePosition(offsetOrPosition));
     }
 
     const bytes = toUint8Array(data);
     const offset = offsetOrPosition ?? 0;
     const length = lengthOrEncoding ?? bytes.byteLength - offset;
 
-    return binding.write(fd, bytes, offset, length, position ?? -1);
+    validateRange(offset, length, bytes.byteLength);
+
+    return binding.write(fd, bytes, offset, length, validatePosition(position));
 }
 
 function toUint8Array(value) {
@@ -353,7 +507,7 @@ function fdatasyncSync(fd) {
 }
 
 function ftruncateSync(fd, len = 0) {
-    binding.ftruncate(getFd(fd), len);
+    binding.ftruncate(getFd(fd), validateInteger(len, 'len'));
 }
 
 // --- stat -------------------------------------------------------------------
@@ -511,8 +665,9 @@ function readdirSync(path, options) {
 }
 
 function mkdirSync(path, options) {
-    const opts = typeof options === 'number' ? { mode: options } : getOptions(options, {});
-    const { recursive = false, mode = 0o777 } = opts;
+    const opts = typeof options === 'number' || typeof options === 'string' ? { mode: options } : getOptions(options, {});
+    const recursive = opts.recursive === undefined ? false : validateBoolean(opts.recursive, 'options.recursive');
+    const mode = parseMode(opts.mode, 'mode', 0o777);
     const dir = getPath(path);
 
     if (!recursive) {
@@ -615,7 +770,7 @@ function rmSync(path, options) {
 
 function mkdtempSync(prefix, options) {
     const { encoding } = getOptions(options, { encoding: 'utf8' });
-    const result = binding.mkdtemp(`${prefix}XXXXXX`);
+    const result = binding.mkdtemp(`${getPath(prefix, 'prefix')}XXXXXX`);
 
     return encoding === 'buffer' ? Buffer.from(result, 'utf8') : result;
 }
@@ -656,7 +811,7 @@ function realpathSync(path, options) {
 realpathSync.native = realpathSync;
 
 function copyFileSync(from, to, mode = 0) {
-    binding.copyfile(getPath(from, 'src'), getPath(to, 'dest'), mode);
+    binding.copyfile(getPath(from, 'src'), getPath(to, 'dest'), validateInteger(mode, 'mode', 0, 7));
 }
 
 function existsSync(path) {
@@ -670,14 +825,16 @@ function existsSync(path) {
 }
 
 function accessSync(path, mode = constants.F_OK) {
-    binding.access(getPath(path), mode, true);
+    binding.access(getPath(path), validateInteger(mode, 'mode', 0, 7), true);
 }
 
 function chmodSync(path, mode) {
-    binding.chmod(getPath(path), mode);
+    binding.chmod(getPath(path), parseMode(mode, 'mode'));
 }
 
 function truncateSync(path, len = 0) {
+    validateInteger(len, 'len');
+
     const fd = openSync(path, 'r+');
 
     try {
@@ -722,7 +879,9 @@ function open(path, flags, mode, callback) {
         mode = 0o666;
     }
 
-    binding.open(getPath(path), stringToFlags(flags), mode, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.open(getPath(path), stringToFlags(flags), parseMode(mode, 'mode', 0o666), guard(cb));
 }
 
 function close(fd, callback) {
@@ -744,14 +903,14 @@ function read(fd, buffer, offset, length, position, callback) {
 
     getFd(fd);
 
-    binding.read(
-        fd,
-        toUint8Array(buffer),
-        offset ?? 0,
-        length ?? buffer.byteLength - (offset ?? 0),
-        position ?? -1,
-        guard(getCallback(callback))
-    );
+    const bytes = toUint8Array(buffer);
+    const cb = getCallback(callback);
+
+    offset = offset ?? 0;
+    length = length ?? bytes.byteLength - offset;
+    validateRange(offset, length, bytes.byteLength);
+
+    binding.read(fd, bytes, offset, length, validatePosition(position), guard(cb));
 }
 
 function write(fd, data, offsetOrPosition, lengthOrEncoding, position, callback) {
@@ -768,9 +927,11 @@ function write(fd, data, offsetOrPosition, lengthOrEncoding, position, callback)
             lengthOrEncoding = 'utf8';
         }
 
+        validateEncoding(lengthOrEncoding);
+
         const bytes = Buffer.from(data, lengthOrEncoding || 'utf8');
 
-        binding.write(fd, bytes, 0, bytes.length, offsetOrPosition ?? -1, guard(getCallback(callback)));
+        binding.write(fd, bytes, 0, bytes.length, validatePosition(offsetOrPosition), guard(getCallback(callback)));
 
         return;
     }
@@ -791,15 +952,12 @@ function write(fd, data, offsetOrPosition, lengthOrEncoding, position, callback)
 
     const bytes = toUint8Array(data);
     const offset = offsetOrPosition ?? 0;
+    const length = lengthOrEncoding ?? bytes.byteLength - offset;
+    const cb = getCallback(callback);
 
-    binding.write(
-        fd,
-        bytes,
-        offset,
-        lengthOrEncoding ?? bytes.byteLength - offset,
-        position ?? -1,
-        guard(getCallback(callback))
-    );
+    validateRange(offset, length, bytes.byteLength);
+
+    binding.write(fd, bytes, offset, length, validatePosition(position), guard(cb));
 }
 
 function statCallback(callback) {
@@ -875,7 +1033,9 @@ function copyFile(from, to, mode, callback) {
         mode = 0;
     }
 
-    binding.copyfile(getPath(from, 'src'), getPath(to, 'dest'), mode, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.copyfile(getPath(from, 'src'), getPath(to, 'dest'), validateInteger(mode, 'mode', 0, 7), guard(cb));
 }
 
 function readlink(path, options, callback) {
@@ -916,7 +1076,7 @@ realpath.native = realpath;
 function mkdtemp(prefix, options, callback) {
     const [{ encoding }, cb] = optionsAndCallback(options, callback, { encoding: 'utf8' });
 
-    binding.mkdtemp(`${prefix}XXXXXX`, guard((err, result) => {
+    binding.mkdtemp(`${getPath(prefix, 'prefix')}XXXXXX`, guard((err, result) => {
         if (err) {
             cb(err);
         } else {
@@ -926,7 +1086,9 @@ function mkdtemp(prefix, options, callback) {
 }
 
 function chmod(path, mode, callback) {
-    binding.chmod(getPath(path), mode, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.chmod(getPath(path), parseMode(mode, 'mode'), guard(cb));
 }
 
 function fsync(fd, callback) {
@@ -943,7 +1105,9 @@ function ftruncate(fd, len, callback) {
         len = 0;
     }
 
-    binding.ftruncate(getFd(fd), len, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.ftruncate(getFd(fd), validateInteger(len, 'len'), guard(cb));
 }
 
 function truncate(path, len, callback) {
@@ -953,6 +1117,8 @@ function truncate(path, len, callback) {
     }
 
     const cb = getCallback(callback);
+
+    validateInteger(len, 'len');
 
     open(path, 'r+', 0o666, (err, fd) => {
         if (err) {
@@ -975,7 +1141,9 @@ function access(path, mode, callback) {
         mode = constants.F_OK;
     }
 
-    binding.access(getPath(path), mode, false, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.access(getPath(path), validateInteger(mode, 'mode', 0, 7), false, guard(cb));
 }
 
 // Deprecated in Node since v1, still called by era code, and the one callback
@@ -987,8 +1155,12 @@ function exists(path, callback) {
 }
 
 function mkdir(path, options, callback) {
-    const opts = typeof options === 'number' ? { mode: options } : options;
-    const [{ recursive = false, mode = 0o777 }, cb] = optionsAndCallback(opts, callback, {});
+    const opts = typeof options === 'number' || typeof options === 'string' ? { mode: options } : options;
+    const [mkdirOptions, cb] = optionsAndCallback(opts, callback, {});
+    const recursive = mkdirOptions.recursive === undefined
+        ? false
+        : validateBoolean(mkdirOptions.recursive, 'options.recursive');
+    const mode = parseMode(mkdirOptions.mode, 'mode', 0o777);
     const dir = getPath(path);
 
     if (!recursive) {
@@ -1919,35 +2091,58 @@ class FileHandle {
 // fs tests turned out to ask for all of them by name.
 
 function chownSync(path, uid, gid) {
-    binding.chown(getPath(path), uid, gid);
+    binding.chown(getPath(path), validateInteger(uid, 'uid', -1, 2 ** 32 - 1), validateInteger(gid, 'gid', -1, 2 ** 32 - 1));
 }
 
 function chown(path, uid, gid, callback) {
-    binding.chown(getPath(path), uid, gid, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.chown(
+        getPath(path),
+        validateInteger(uid, 'uid', -1, 2 ** 32 - 1),
+        validateInteger(gid, 'gid', -1, 2 ** 32 - 1),
+        guard(cb)
+    );
 }
 
 function lchownSync(path, uid, gid) {
-    binding.lchown(getPath(path), uid, gid);
+    binding.lchown(getPath(path), validateInteger(uid, 'uid', -1, 2 ** 32 - 1), validateInteger(gid, 'gid', -1, 2 ** 32 - 1));
 }
 
 function lchown(path, uid, gid, callback) {
-    binding.lchown(getPath(path), uid, gid, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.lchown(
+        getPath(path),
+        validateInteger(uid, 'uid', -1, 2 ** 32 - 1),
+        validateInteger(gid, 'gid', -1, 2 ** 32 - 1),
+        guard(cb)
+    );
 }
 
 function fchownSync(fd, uid, gid) {
-    binding.fchown(getFd(fd), uid, gid);
+    binding.fchown(getFd(fd), validateInteger(uid, 'uid', -1, 2 ** 32 - 1), validateInteger(gid, 'gid', -1, 2 ** 32 - 1));
 }
 
 function fchown(fd, uid, gid, callback) {
-    binding.fchown(getFd(fd), uid, gid, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.fchown(
+        getFd(fd),
+        validateInteger(uid, 'uid', -1, 2 ** 32 - 1),
+        validateInteger(gid, 'gid', -1, 2 ** 32 - 1),
+        guard(cb)
+    );
 }
 
 function fchmodSync(fd, mode) {
-    binding.fchmod(getFd(fd), mode);
+    binding.fchmod(getFd(fd), parseMode(mode, 'mode'));
 }
 
 function fchmod(fd, mode, callback) {
-    binding.fchmod(getFd(fd), mode, guard(getCallback(callback)));
+    const cb = getCallback(callback);
+
+    binding.fchmod(getFd(fd), parseMode(mode, 'mode'), guard(cb));
 }
 
 function futimesSync(fd, atime, mtime) {
@@ -2192,6 +2387,29 @@ function cp(src, dest, options, callback) {
 
     copyEntry(getPath(src, 'src'), getPath(dest, 'dest'), opts).then(() => cb(null), cb);
 }
+
+// --- util.promisify shapes ---------------------------------------------------
+//
+// Four callbacks here carry two results and one carries no error at all, so a
+// plain promisify gets every one of them wrong: it would drop the buffer from
+// fs.read, and *reject* fs.exists with `true`. Node special-cases them; these
+// are the same cases. Symbol.for, so util finds them without fs requiring it.
+
+const kPromisify = Symbol.for('nodejs.util.promisify.custom');
+const kPromisifyArgs = Symbol.for('t2.util.promisify.args');
+
+for (const [fn, names] of [
+    [read, ['bytesRead', 'buffer']],
+    [write, ['bytesWritten', 'buffer']],
+    [readv, ['bytesRead', 'buffers']],
+    [writev, ['bytesWritten', 'buffers']]
+]) {
+    Object.defineProperty(fn, kPromisifyArgs, { value: names });
+}
+
+Object.defineProperty(exists, kPromisify, {
+    value: path => new Promise(resolve => exists(path, resolve))
+});
 
 // --- exports ----------------------------------------------------------------
 

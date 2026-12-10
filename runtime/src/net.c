@@ -50,6 +50,7 @@ static JSValue t2_new_uint8array(JSContext *ctx, uint8_t *data, size_t size) {
 enum { T2_HANDLE_PIPE, T2_HANDLE_TCP };
 
 typedef struct {
+    t2_live_t live; /* first, so a t2_live_t* is a t2_handle_t* */
     JSContext *ctx;
     /* Strong reference to the JS wrapper, held while the handle is open. */
     JSValue self;
@@ -130,6 +131,7 @@ static void t2_handle_close_cb(uv_handle_t *handle) {
     JSContext *ctx = s->ctx;
 
     s->closed = 1;
+    t2_live_remove(&s->live);
 
     if (s->finalized) {
         /* The wrapper is already gone; nothing can call back into JS. */
@@ -151,6 +153,20 @@ static void t2_handle_close_cb(uv_handle_t *handle) {
 
     s->self = JS_UNDEFINED;
     JS_FreeValue(ctx, self);
+}
+
+/* At exit: close the handle without telling JS, which has stopped listening. */
+static void t2_handle_teardown(t2_live_t *live) {
+    t2_handle_t *s = (t2_handle_t *) live;
+
+    t2_live_remove(&s->live);
+
+    JS_FreeValue(s->ctx, s->on_close);
+    s->on_close = JS_UNDEFINED;
+
+    if (!uv_is_closing(&s->h.handle)) {
+        uv_close(&s->h.handle, t2_handle_close_cb);
+    }
 }
 
 static void t2_handle_finalizer(JSRuntime *rt, JSValue val) {
@@ -233,6 +249,8 @@ static JSValue t2_handle_new(JSContext *ctx, int type) {
 
     /* The handle keeps its wrapper alive until it is closed. */
     s->self = JS_DupValue(ctx, obj);
+    s->live.teardown = t2_handle_teardown;
+    t2_live_add(&s->live);
 
     return obj;
 }
