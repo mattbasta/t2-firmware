@@ -286,6 +286,23 @@ function getArrayBufferViews(buf) {
     return views;
 }
 
+// A shell command with its interpolated values passed through the environment
+// rather than spliced into the string, so paths with spaces or quotes survive.
+// Returns [command, { env }], spread into exec().
+function escapePOSIXShell(cmdParts, ...args) {
+    const env = { ...process.env };
+    let cmd = cmdParts[0];
+
+    for (let i = 0; i < args.length; i++) {
+        const name = `ESCAPED_${i}`;
+
+        env[name] = args[i];
+        cmd += '${' + name + '}' + cmdParts[i + 1];
+    }
+
+    return [cmd, { env }];
+}
+
 const tmpdir = require('./tmpdir');
 
 module.exports = {
@@ -303,8 +320,12 @@ module.exports = {
     printSkipMessage,
     skip,
 
+    escapePOSIXShell,
+    pwdCommand: ['pwd', []],
+
     isWindows,
     isOSX,
+    isMacOS: isOSX,
     isLinux,
     isAIX: false,
     isIBMi: false,

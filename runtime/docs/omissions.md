@@ -46,6 +46,18 @@ to make that specific stub absent again, not to change the policy.
 | `child_process.fork()` | Needs an IPC channel this runtime has no path to. Nothing on the board uses it, and on a 64 MB device forking a second runtime is not a thing to encourage. A `fork` that silently behaved like `spawn` would be worse than one that says so. |
 | `fs.watch`, `fs.watchFile`, `fs.unwatchFile`, `fs.promises.watch` | txiki has a watcher to build on, but `FSWatcher` semantics — rename versus change, the `recursive` option, coalescing — are notoriously platform-specific, and the consumers (nodemon, chokidar and friends) run on a development machine, not on the board. A half-built watcher would be worse than none. |
 
+Three smaller gaps, found by Node's `child_process` tests and left open because
+nothing on the board depends on them:
+
+- **Error strings lack the code.** Node prints `TypeError [ERR_INVALID_ARG_TYPE]:
+  …`; ours print `TypeError: …`. `err.code` is set either way, which is what
+  programs branch on; only code that matches on the *string* notices.
+- **`process.emitWarning` only prints.** There is no `'warning'` event and no
+  `--no-deprecation`.
+- **`process.stdin` on a terminal is a file stream**, not a TTY stream, until
+  `node:tty` lands in step 4: no raw mode, and a blocked read holds a
+  threadpool thread.
+
 ## Simplifications
 
 Present, working, and cheaper than Node's.

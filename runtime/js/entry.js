@@ -170,6 +170,47 @@ function installProcess(argv) {
     return process;
 }
 
+// process.stdin, built the first time something asks for it: most programs on
+// this board never do, and it needs node:net or node:fs to exist.
+//
+// It does not start reading until it is consumed, and stops again when paused.
+// That is what lets a program glance at process.stdin and still exit — a handle
+// that is not reading does not hold the loop open.
+function defineStdin() {
+    let stdin;
+
+    Object.defineProperty(process, 'stdin', {
+        configurable: true,
+        enumerable: true,
+        get() {
+            if (stdin) {
+                return stdin;
+            }
+
+            const internal = new Module('[internal]', null);
+            const internalRequire = makeRequire(internal);
+            const kind = native.net.guess(0);
+
+            if (kind === 'pipe' || kind === 'tcp') {
+                const net = internalRequire('net');
+
+                stdin = new net.Socket({ fd: 0, writable: false, manualStart: true });
+                stdin.on('pause', () => stdin._stopReading());
+            } else {
+                // A file, or a terminal until node:tty exists (Phase 2 step 4).
+                const fs = internalRequire('fs');
+
+                stdin = fs.createReadStream(null, { fd: 0, autoClose: false });
+            }
+
+            stdin.fd = 0;
+            stdin.isTTY = kind === 'tty';
+
+            return stdin;
+        }
+    });
+}
+
 // Node gives -e/-p a `require` resolved against the working directory. These go
 // on the global rather than through the CommonJS wrapper on purpose: a wrapper
 // function's body has no completion value, and the completion value is the
@@ -208,12 +249,14 @@ function main() {
         loadCoreModule: native.loadCoreModule,
         fs: native.fs,
         net: native.net,
+        process: native.process,
         constants: native.constants,
         handleUncaught,
         omitted,
         cwd: () => process.cwd()
     });
     registerCoreModules();
+    defineStdin();
 
     if (args.length === 0) {
         // The REPL is Phase 4; until then, no arguments is a usage error.
@@ -241,7 +284,8 @@ function main() {
         case '-e':
         case '--eval':
         case '-p':
-        case '--print': {
+        case '--print':
+        case '-pe': {
             if (args.length < 2) {
                 console.error(`node: ${arg} requires an argument`);
                 process.exit(1);
@@ -249,9 +293,13 @@ function main() {
                 return;
             }
 
+            // Node's argv for an eval: the binary, then whatever followed the
+            // script text — not the flag and the script themselves.
+            process.argv = [process.execPath, ...args.slice(2)];
+
             const result = evalWithRequire(args[1]);
 
-            if (arg === '-p' || arg === '--print') {
+            if (arg !== '-e' && arg !== '--eval') {
                 console.log(result);
             }
 

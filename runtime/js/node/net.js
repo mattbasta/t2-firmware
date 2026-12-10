@@ -170,6 +170,8 @@ class Socket extends Duplex {
             autoDestroy: true,
             emitClose: true,
             decodeStrings: false,
+            readable: opts.readable,
+            writable: opts.writable,
             readableHighWaterMark: opts.readableHighWaterMark,
             writableHighWaterMark: opts.writableHighWaterMark
         });
@@ -179,6 +181,15 @@ class Socket extends Duplex {
         this._reading = false;
         this._wantRead = false;
         this._refed = true;
+
+        // One-directional sockets exist: the parent's end of a child's stdin can
+        // only be written, and libuv refuses to read from it at all.
+        this._canRead = opts.readable !== false;
+
+        // manualStart: do not read until something consumes. process.stdin
+        // needs it — a handle that is reading holds the loop open, and merely
+        // touching process.stdin must not keep a program alive.
+        this._manualStart = opts.manualStart === true;
 
         this.allowHalfOpen = opts.allowHalfOpen === true;
         this.on('end', () => {
@@ -206,7 +217,7 @@ class Socket extends Duplex {
         if (this._handle) {
             this._afterConnect(false);
         } else if (opts.fd !== undefined) {
-            this._handle = binding.pipe();
+            this._handle = binding.guess(opts.fd) === 'tcp' ? binding.tcp() : binding.pipe();
             this._handle.open(opts.fd);
             this._afterConnect(false);
         }
@@ -388,7 +399,9 @@ class Socket extends Duplex {
         // handle never starts, EOF is never delivered, 'end' and 'close' never
         // fire, and a server holding such a connection never finishes closing.
         // read(0) starts the handle without consuming anything.
-        this.read(0);
+        if (this._canRead && !this._manualStart) {
+            this.read(0);
+        }
     }
 
     // --- reading -------------------------------------------------------------
@@ -449,6 +462,10 @@ class Socket extends Duplex {
     }
 
     _read() {
+        if (!this._canRead) {
+            return;
+        }
+
         if (this.connecting || !this._handle) {
             this._wantRead = true;
 
@@ -520,20 +537,26 @@ class Socket extends Duplex {
             return;
         }
 
-        this._handle.shutdown(guard(err => {
-            // A shutdown still in flight when the handle closes comes back
-            // ECANCELED, and a peer that has already gone gives ENOTCONN or
-            // EPIPE. None of those is a failure of end(): the writable side is
-            // finished either way, and reporting them would turn an ordinary
-            // close race into an 'error' on the socket.
+        // A shutdown still in flight when the handle closes comes back
+        // ECANCELED, and a peer that has already gone gives ENOTCONN or EPIPE —
+        // as does a socket that was never writable, like our end of a child's
+        // stdout. None of those is a failure of end(): the writable side is
+        // finished either way, and reporting them would turn an ordinary close
+        // race into an 'error' on the socket.
+        const finished = err => {
             if (err && !['ECANCELED', 'ENOTCONN', 'EPIPE'].includes(err.code)) {
                 callback(err);
-
-                return;
+            } else {
+                callback(null);
             }
+        };
 
-            callback(null);
-        }));
+        try {
+            this._handle.shutdown(guard(finished));
+        } catch (err) {
+            // Refused outright rather than failing later; same answer.
+            finished(err);
+        }
     }
 
     _destroy(err, callback) {

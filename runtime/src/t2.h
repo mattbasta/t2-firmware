@@ -48,6 +48,14 @@ void t2_register_timers(JSContext *ctx, JSValue natives);
  * resolution. See runtime/src/net.c. */
 void t2_register_net(JSContext *ctx, JSValue natives);
 
+/* The uv_stream_t behind a net handle, or NULL if the value is not one. For
+ * child process stdio, which hands these to uv_spawn. Does not throw. */
+struct uv_stream_s;
+struct uv_stream_s *t2_net_stream_of(JSValue value);
+
+/* spawn, spawnSync and kill, behind node:child_process. See runtime/src/process.c. */
+void t2_register_process(JSContext *ctx, JSValue natives);
+
 /* Reports an exception that escaped a callback invoked from inside a libuv
  * callback, where there is nowhere to throw it. */
 void t2_report_exception(JSContext *ctx, const char *where);

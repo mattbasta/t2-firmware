@@ -269,6 +269,40 @@ function promisify(original) {
 
 promisify.custom = kPromisify;
 
+// getSystemErrorName(-2) -> 'ENOENT'. The numbers come from the target's own
+// headers (runtime/src/constants.c), which matters: they differ on MIPS.
+let errnoNames;
+
+function getSystemErrorName(errno) {
+    if (typeof errno !== 'number') {
+        const err = new TypeError(`The "err" argument must be of type number. Received ${typeof errno}`);
+
+        err.code = 'ERR_INVALID_ARG_TYPE';
+
+        throw err;
+    }
+
+    if (!(errno < 0) || !Number.isInteger(errno)) {
+        const err = new RangeError(`The value of "err" is out of range. It must be a negative integer. Received ${errno}`);
+
+        err.code = 'ERR_OUT_OF_RANGE';
+
+        throw err;
+    }
+
+    if (!errnoNames) {
+        errnoNames = new Map();
+
+        for (const [name, value] of Object.entries(__native.constants)) {
+            if (/^E[A-Z0-9]+$/.test(name) && !errnoNames.has(-value)) {
+                errnoNames.set(-value, name);
+            }
+        }
+    }
+
+    return errnoNames.get(errno) ?? `Unknown system error ${errno}`;
+}
+
 function callbackify(original) {
     if (typeof original !== 'function') {
         const err = new TypeError('The "original" argument must be of type function');
@@ -398,6 +432,7 @@ module.exports = {
     formatWithOptions: (options, ...args) => format(...args),
     inspect,
     promisify,
+    getSystemErrorName,
     callbackify,
     inherits,
     deprecate,

@@ -124,6 +124,12 @@ static t2_handle_t *t2_handle_of(JSContext *ctx, JSValue value) {
     return JS_GetOpaque2(ctx, value, t2_handle_class_id);
 }
 
+uv_stream_t *t2_net_stream_of(JSValue value) {
+    t2_handle_t *s = JS_GetOpaque(value, t2_handle_class_id);
+
+    return s ? &s->h.stream : NULL;
+}
+
 /* --- lifetime -------------------------------------------------------------- */
 
 static void t2_handle_close_cb(uv_handle_t *handle) {

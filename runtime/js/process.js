@@ -226,7 +226,10 @@ export function createProcess(native, argv) {
     Object.assign(process, {
         // Node's argv is [execPath, scriptPath, ...rest].
         argv,
-        argv0: 'node',
+        // The name this process was started under, before it was resolved to a
+        // path — what a parent passed as argv0, which is how a program learns
+        // it was invoked through an alias.
+        argv0: tjs.args[0] ?? 'node',
         execPath: resolve(tjs.exePath),
         execArgv: [],
         env: tjs.env,
@@ -253,6 +256,41 @@ export function createProcess(native, argv) {
             process.exitCode = status;
             runExitHandlers(status);
             tjs.exit(status);
+        },
+
+        getuid: () => native.process.ids().uid,
+        getgid: () => native.process.ids().gid,
+        geteuid: () => native.process.ids().euid,
+        getegid: () => native.process.ids().egid,
+
+        // kill(pid, signal): signal 0 only asks whether the process exists.
+        kill(pid, signal = 'SIGTERM') {
+            const signum = typeof signal === 'number' ? signal : native.constants[signal];
+
+            if (typeof pid !== 'number' || typeof signum !== 'number') {
+                const err = new TypeError(typeof pid !== 'number'
+                    ? 'The "pid" argument must be of type number'
+                    : `Unknown signal: ${signal}`);
+
+                err.code = typeof pid !== 'number' ? 'ERR_INVALID_ARG_TYPE' : 'ERR_UNKNOWN_SIGNAL';
+
+                throw err;
+            }
+
+            const result = native.process.kill(pid, signum);
+
+            if (result !== 0) {
+                const name = Object.keys(native.constants).find(k => k.startsWith('E') && native.constants[k] === -result) ?? 'EINVAL';
+                const err = new Error(`kill ${name}`);
+
+                err.errno = result;
+                err.code = name;
+                err.syscall = 'kill';
+
+                throw err;
+            }
+
+            return true;
         },
 
         // Enough of the shape that era code calling these does not crash.
