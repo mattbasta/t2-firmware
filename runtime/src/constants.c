@@ -17,6 +17,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/* O_DIRECT and O_NOATIME are GNU extensions and stay hidden without this. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "t2.h"
 
 #include <dlfcn.h>
@@ -25,6 +30,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <uv.h>
 
 void t2_fill_constants(JSContext *ctx, JSValue obj) {
 #define T2_C(name)                                                              \
@@ -256,6 +262,18 @@ void t2_fill_constants(JSContext *ctx, JSValue obj) {
 #ifdef EXDEV
     T2_C(EXDEV);
 #endif
+#ifdef ENODATA
+    T2_C(ENODATA);
+#endif
+#ifdef ENOSR
+    T2_C(ENOSR);
+#endif
+#ifdef ENOSTR
+    T2_C(ENOSTR);
+#endif
+#ifdef ETIME
+    T2_C(ETIME);
+#endif
 
     /* --- signals ---------------------------------------------------------- */
 #ifdef SIGHUP
@@ -348,6 +366,15 @@ void t2_fill_constants(JSContext *ctx, JSValue obj) {
 #ifdef SIGSYS
     T2_C(SIGSYS);
 #endif
+#ifdef SIGPOLL
+    T2_C(SIGPOLL);
+#endif
+#ifdef SIGPWR
+    T2_C(SIGPWR);
+#endif
+#ifdef SIGSTKFLT
+    T2_C(SIGSTKFLT);
+#endif
 
     /* --- open flags and file modes ---------------------------------------- */
 #ifdef O_RDONLY
@@ -388,6 +415,12 @@ void t2_fill_constants(JSContext *ctx, JSValue obj) {
 #endif
 #ifdef O_NONBLOCK
     T2_C(O_NONBLOCK);
+#endif
+#ifdef O_DIRECT
+    T2_C(O_DIRECT);
+#endif
+#ifdef O_NOATIME
+    T2_C(O_NOATIME);
 #endif
 
 #ifdef S_IFMT
@@ -477,6 +510,33 @@ void t2_fill_constants(JSContext *ctx, JSValue obj) {
 #ifdef RTLD_LOCAL
     T2_C(RTLD_LOCAL);
 #endif
+#ifdef RTLD_DEEPBIND
+    T2_C(RTLD_DEEPBIND);
+#endif
+
+    /* --- values Node mirrors into the flat table from libuv ------------------- */
+    T2_C(UV_DIRENT_UNKNOWN);
+    T2_C(UV_DIRENT_FILE);
+    T2_C(UV_DIRENT_DIR);
+    T2_C(UV_DIRENT_LINK);
+    T2_C(UV_DIRENT_FIFO);
+    T2_C(UV_DIRENT_SOCKET);
+    T2_C(UV_DIRENT_CHAR);
+    T2_C(UV_DIRENT_BLOCK);
+    T2_C(UV_FS_COPYFILE_EXCL);
+    T2_C(UV_FS_COPYFILE_FICLONE);
+    T2_C(UV_FS_COPYFILE_FICLONE_FORCE);
+    JS_SetPropertyStr(ctx, obj, "COPYFILE_EXCL", JS_NewInt32(ctx, UV_FS_COPYFILE_EXCL));
+    JS_SetPropertyStr(ctx, obj, "COPYFILE_FICLONE", JS_NewInt32(ctx, UV_FS_COPYFILE_FICLONE));
+    JS_SetPropertyStr(ctx, obj, "COPYFILE_FICLONE_FORCE", JS_NewInt32(ctx, UV_FS_COPYFILE_FICLONE_FORCE));
+
+    /* --- scheduling priorities, for os.setPriority ----------------------------- */
+    JS_SetPropertyStr(ctx, obj, "PRIORITY_LOW", JS_NewInt32(ctx, UV_PRIORITY_LOW));
+    JS_SetPropertyStr(ctx, obj, "PRIORITY_BELOW_NORMAL", JS_NewInt32(ctx, UV_PRIORITY_BELOW_NORMAL));
+    JS_SetPropertyStr(ctx, obj, "PRIORITY_NORMAL", JS_NewInt32(ctx, UV_PRIORITY_NORMAL));
+    JS_SetPropertyStr(ctx, obj, "PRIORITY_ABOVE_NORMAL", JS_NewInt32(ctx, UV_PRIORITY_ABOVE_NORMAL));
+    JS_SetPropertyStr(ctx, obj, "PRIORITY_HIGH", JS_NewInt32(ctx, UV_PRIORITY_HIGH));
+    JS_SetPropertyStr(ctx, obj, "PRIORITY_HIGHEST", JS_NewInt32(ctx, UV_PRIORITY_HIGHEST));
 
 #undef T2_C
 }

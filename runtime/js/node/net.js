@@ -325,19 +325,12 @@ class Socket extends Duplex {
                 this._connectHandle(address, options.port);
             });
 
-            if (options.lookup) {
-                options.lookup(host, { family, hints: options.hints ?? 0, all: false }, resolved);
-            } else {
-                binding.lookup(host, family, (err, addresses) => {
-                    if (!err && addresses.length === 0) {
-                        err = Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), {
-                            code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname: host
-                        });
-                    }
+            // dns is required here rather than at the top: it requires net for
+            // isIP, and most sockets on this board are Unix sockets that never
+            // resolve anything.
+            const lookup = options.lookup ?? require('dns').lookup;
 
-                    resolved(err, addresses?.[0]?.address, addresses?.[0]?.family);
-                });
-            }
+            lookup(host, { family, hints: options.hints ?? 0, all: false }, resolved);
         }
 
         return this;

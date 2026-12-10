@@ -47,7 +47,7 @@ static JSValue t2_new_uint8array(JSContext *ctx, uint8_t *data, size_t size) {
     return JS_NewUint8Array(ctx, data, size, t2_buf_realloc, NULL, false);
 }
 
-enum { T2_HANDLE_PIPE, T2_HANDLE_TCP };
+enum { T2_HANDLE_PIPE, T2_HANDLE_TCP, T2_HANDLE_TTY };
 
 typedef struct {
     t2_live_t live; /* first, so a t2_live_t* is a t2_handle_t* */
@@ -63,6 +63,7 @@ typedef struct {
         uv_stream_t stream;
         uv_pipe_t pipe;
         uv_tcp_t tcp;
+        uv_tty_t tty;
     } h;
     JSValue on_read;
     JSValue on_connection;
@@ -219,7 +220,13 @@ static JSClassDef t2_handle_class = {
     .gc_mark = t2_handle_mark,
 };
 
+static JSValue t2_handle_new_fd(JSContext *ctx, int type, int fd);
+
 static JSValue t2_handle_new(JSContext *ctx, int type) {
+    return t2_handle_new_fd(ctx, type, -1);
+}
+
+static JSValue t2_handle_new_fd(JSContext *ctx, int type, int fd) {
     JSValue obj = JS_NewObjectClass(ctx, t2_handle_class_id);
 
     if (JS_IsException(obj)) {
@@ -240,8 +247,9 @@ static JSValue t2_handle_new(JSContext *ctx, int type) {
     s->on_connection = JS_UNDEFINED;
     s->on_close = JS_UNDEFINED;
 
-    int r = type == T2_HANDLE_PIPE ? uv_pipe_init(t2_net_loop(ctx), &s->h.pipe, 0)
-                                   : uv_tcp_init(t2_net_loop(ctx), &s->h.tcp);
+    int r = type == T2_HANDLE_PIPE  ? uv_pipe_init(t2_net_loop(ctx), &s->h.pipe, 0)
+            : type == T2_HANDLE_TCP ? uv_tcp_init(t2_net_loop(ctx), &s->h.tcp)
+                                    : uv_tty_init(t2_net_loop(ctx), &s->h.tty, fd, 0);
 
     if (r != 0) {
         js_free(ctx, s);
@@ -267,6 +275,60 @@ static JSValue t2_new_pipe(JSContext *ctx, JSValue this_val, int argc, JSValue *
 
 static JSValue t2_new_tcp(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     return t2_handle_new(ctx, T2_HANDLE_TCP);
+}
+
+/* tty(fd) -> a handle on a terminal. Reads and writes like any other stream;
+ * what makes it a terminal is setRawMode and the window size, below. */
+static JSValue t2_new_tty(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    int32_t fd;
+
+    if (JS_ToInt32(ctx, &fd, argv[0])) {
+        return JS_EXCEPTION;
+    }
+
+    return t2_handle_new_fd(ctx, T2_HANDLE_TTY, fd);
+}
+
+static JSValue t2_handle_set_raw_mode(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    t2_handle_t *s = t2_handle_of(ctx, this_val);
+
+    if (!s) {
+        return JS_EXCEPTION;
+    }
+
+    if (s->type != T2_HANDLE_TTY) {
+        return JS_ThrowTypeError(ctx, "not a terminal");
+    }
+
+    int r = uv_tty_set_mode(&s->h.tty, JS_ToBool(ctx, argv[0]) ? UV_TTY_MODE_RAW : UV_TTY_MODE_NORMAL);
+
+    if (r != 0) {
+        return t2_throw_uv(ctx, r, "setRawMode", NULL);
+    }
+
+    return JS_UNDEFINED;
+}
+
+/* windowSize() -> [columns, rows], or null if this is not a terminal. */
+static JSValue t2_handle_window_size(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    t2_handle_t *s = t2_handle_of(ctx, this_val);
+
+    if (!s) {
+        return JS_EXCEPTION;
+    }
+
+    int width, height;
+
+    if (s->type != T2_HANDLE_TTY || uv_tty_get_winsize(&s->h.tty, &width, &height) != 0) {
+        return JS_NULL;
+    }
+
+    JSValue arr = JS_NewArray(ctx);
+
+    JS_SetPropertyUint32(ctx, arr, 0, JS_NewInt32(ctx, width));
+    JS_SetPropertyUint32(ctx, arr, 1, JS_NewInt32(ctx, height));
+
+    return arr;
 }
 
 static JSValue t2_handle_close(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -618,6 +680,11 @@ static JSValue t2_handle_connect(JSContext *ctx, JSValue this_val, int argc, JSV
         return JS_EXCEPTION;
     }
 
+    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
+    if (s->type == T2_HANDLE_TTY) {
+        return t2_throw_uv(ctx, UV_ENOTSUP, "connect", NULL);
+    }
+
     const char *target = JS_ToCString(ctx, argv[0]);
 
     if (!target) {
@@ -695,6 +762,11 @@ static JSValue t2_handle_bind(JSContext *ctx, JSValue this_val, int argc, JSValu
         return JS_EXCEPTION;
     }
 
+    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
+    if (s->type == T2_HANDLE_TTY) {
+        return t2_throw_uv(ctx, UV_ENOTSUP, "bind", NULL);
+    }
+
     const char *target = JS_ToCString(ctx, argv[0]);
 
     if (!target) {
@@ -743,6 +815,11 @@ static JSValue t2_handle_listen(JSContext *ctx, JSValue this_val, int argc, JSVa
         return JS_EXCEPTION;
     }
 
+    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
+    if (s->type == T2_HANDLE_TTY) {
+        return t2_throw_uv(ctx, UV_ENOTSUP, "listen", NULL);
+    }
+
     int32_t backlog;
 
     if (JS_ToInt32(ctx, &backlog, argv[0])) {
@@ -767,6 +844,11 @@ static JSValue t2_handle_accept(JSContext *ctx, JSValue this_val, int argc, JSVa
 
     if (!s) {
         return JS_EXCEPTION;
+    }
+
+    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
+    if (s->type == T2_HANDLE_TTY) {
+        return t2_throw_uv(ctx, UV_ENOTSUP, "accept", NULL);
     }
 
     JSValue client = t2_handle_new(ctx, s->type);
@@ -840,6 +922,11 @@ static JSValue t2_handle_open(JSContext *ctx, JSValue this_val, int argc, JSValu
         return JS_EXCEPTION;
     }
 
+    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
+    if (s->type == T2_HANDLE_TTY) {
+        return t2_throw_uv(ctx, UV_ENOTSUP, "open", NULL);
+    }
+
     int32_t fd;
 
     if (JS_ToInt32(ctx, &fd, argv[0])) {
@@ -886,6 +973,10 @@ static JSValue t2_handle_sockname(JSContext *ctx, JSValue this_val, int argc, JS
     }
 
     int peer = JS_ToBool(ctx, argv[0]);
+
+    if (s->type == T2_HANDLE_TTY) {
+        return JS_NULL;
+    }
 
     if (s->type == T2_HANDLE_PIPE) {
         char path[1024];
@@ -1056,6 +1147,8 @@ static const JSCFunctionListEntry t2_handle_proto[] = {
     JS_CFUNC_DEF("sockname", 1, t2_handle_sockname),
     JS_CFUNC_DEF("setNoDelay", 1, t2_handle_set_no_delay),
     JS_CFUNC_DEF("setKeepAlive", 2, t2_handle_set_keep_alive),
+    JS_CFUNC_DEF("setRawMode", 1, t2_handle_set_raw_mode),
+    JS_CFUNC_DEF("windowSize", 0, t2_handle_window_size),
 };
 
 void t2_register_net(JSContext *ctx, JSValue natives) {
@@ -1073,6 +1166,7 @@ void t2_register_net(JSContext *ctx, JSValue natives) {
 
     JS_SetPropertyStr(ctx, net, "pipe", JS_NewCFunction(ctx, t2_new_pipe, "pipe", 0));
     JS_SetPropertyStr(ctx, net, "tcp", JS_NewCFunction(ctx, t2_new_tcp, "tcp", 0));
+    JS_SetPropertyStr(ctx, net, "tty", JS_NewCFunction(ctx, t2_new_tty, "tty", 1));
     JS_SetPropertyStr(ctx, net, "lookup", JS_NewCFunction(ctx, t2_net_lookup, "lookup", 3));
     JS_SetPropertyStr(ctx, net, "guess", JS_NewCFunction(ctx, t2_net_guess, "guess", 1));
 

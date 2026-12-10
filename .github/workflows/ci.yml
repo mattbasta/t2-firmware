@@ -119,4 +119,7 @@ jobs:
         run: runtime/test/corpus/fetch.sh
       - name: Runtime suites on mipsel
         if: steps.guard.outputs.ready == 'true'
-        run: runtime/test/run.sh "qemu-mipsel-static build/mipsel/node"
+        # T2_TEST_EMULATED: under user-mode emulation a child `uname` is a host
+        # binary and /proc does not describe the guest, so the two assertions
+        # that compare against the system are skipped here and stand on the board.
+        run: T2_TEST_EMULATED=1 runtime/test/run.sh "qemu-mipsel-static build/mipsel/node"

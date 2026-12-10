@@ -196,8 +196,12 @@ function defineStdin() {
 
                 stdin = new net.Socket({ fd: 0, writable: false, manualStart: true });
                 stdin.on('pause', () => stdin._stopReading());
+            } else if (kind === 'tty') {
+                const tty = internalRequire('tty');
+
+                stdin = new tty.ReadStream(0);
+                stdin.on('pause', () => stdin._stopReading());
             } else {
-                // A file, or a terminal until node:tty exists (Phase 2 step 4).
                 const fs = internalRequire('fs');
 
                 stdin = fs.createReadStream(null, { fd: 0, autoClose: false });
@@ -250,6 +254,7 @@ function main() {
         fs: native.fs,
         net: native.net,
         process: native.process,
+        os: native.os,
         constants: native.constants,
         handleUncaught,
         omitted,

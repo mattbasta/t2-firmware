@@ -8,10 +8,10 @@
 // Run runtime/test/corpus/fetch.sh first; without it this exits 0 with a note,
 // so a fresh checkout does not fail for want of a network.
 //
-// Packages the strategy names that were gated on Phase 2 get their assertions
-// inverted as each boundary falls. graceful-fs ran into two: node:fs, and then
+// Packages the strategy names that were gated on Phase 2 had their assertions
+// inverted as each boundary fell. graceful-fs ran into two: node:fs, and then
 // the legacy `constants` module nobody had listed — which is exactly why the
-// corpus exists. debug still stops at tty.
+// corpus exists. debug was the last, waiting on tty.
 
 let fail = 0;
 const eq = (actual, expected, label) => {
@@ -122,17 +122,26 @@ const globbed = glob.sync('**/*.txt', { cwd: tree }).sort();
 
 eq(globbed.join(), 'a/b/c/deep.txt,a/link.txt,a/top.txt', 'glob.sync walks the tree through our fs');
 
-// --- packages still gated on Phase 2 ----------------------------------------
-for (const [name, missing] of [['debug', 'tty']]) {
-    try {
-        require(name);
-        fail++;
-        console.log('FAIL', `${name} loaded, but it needs ${missing} — has Phase 2 landed?`);
-    } catch (err) {
-        eq(err.code, 'ERR_MODULE_NOT_IMPLEMENTED', `${name} resolves and blocks on a core module`);
-        eq(err.message.includes(`'${missing}'`), true, `${name} blocks specifically on ${missing}`);
-    }
-}
+// --- debug: tty, util and the environment -----------------------------------
+//
+// The last package that was gated on Phase 2. It asks tty whether stderr is a
+// terminal, reads its configuration out of process.env, and formats through
+// util — a small program that touches a lot of surface.
+process.env.DEBUG = 't2:*';
+
+const debug = require('debug');
+const debugLines = [];
+const log = debug('t2:corpus');
+
+// debug hands its sink a format string and arguments, as console.log would
+// receive them; the real sink formats through util, so this one does too.
+log.log = (...args) => debugLines.push(require('util').format(...args));
+log('hello %s, %d items', 'board', 3);
+eq(log.enabled, true, 'debug honors DEBUG from the environment');
+eq(debugLines.length, 1, 'debug emitted one line');
+eq(debugLines[0].includes('t2:corpus') && debugLines[0].includes('hello board, 3 items'), true,
+    `debug formatted its line (${debugLines[0]})`);
+eq(debug('other:thing').enabled, false, 'and leaves other namespaces off');
 
 rsSource.pipe(rsSink).on('finish', () => {
     eq(piped.join(''), 'ab', 'readable-stream (npm) pipes on our runtime');

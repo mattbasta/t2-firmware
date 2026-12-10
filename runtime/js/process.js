@@ -298,7 +298,11 @@ export function createProcess(native, argv) {
             console.error(`(node) Warning: ${warning}`);
         },
         umask: () => 0,
-        memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0 })
+        memoryUsage: Object.assign(() => {
+            const { rss, heapTotal, heapUsed } = native.os.memory();
+
+            return { rss, heapTotal, heapUsed, external: 0, arrayBuffers: 0 };
+        }, { rss: () => native.os.memory().rss })
     });
 
     process.stdout = makeStdioWriter(native, 1);

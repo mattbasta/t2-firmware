@@ -44,9 +44,11 @@ to make that specific stub absent again, not to change the policy.
 | API | Why |
 |---|---|
 | `child_process.fork()` | Needs an IPC channel this runtime has no path to. Nothing on the board uses it, and on a 64 MB device forking a second runtime is not a thing to encourage. A `fork` that silently behaved like `spawn` would be worse than one that says so. |
+| `dns.resolve*`, `dns.reverse`, `dns.lookupService`, `dns.Resolver`, `dns.setServers` | These speak the DNS protocol directly, which in Node is the c-ares library; this runtime does not carry one. `dns.lookup` — the system resolver, `/etc/hosts` included, and what `net.connect` uses — is implemented and is what nearly all code means by resolving a name. |
+| `fs.lchmod`, `fs.lchmodSync` | Linux has no `lchmod(2)`; Node throws here on this platform too. |
 | `fs.watch`, `fs.watchFile`, `fs.unwatchFile`, `fs.promises.watch` | txiki has a watcher to build on, but `FSWatcher` semantics — rename versus change, the `recursive` option, coalescing — are notoriously platform-specific, and the consumers (nodemon, chokidar and friends) run on a development machine, not on the board. A half-built watcher would be worse than none. |
 
-Three smaller gaps, found by Node's `child_process` tests and left open because
+Two smaller gaps, found by Node's `child_process` tests and left open because
 nothing on the board depends on them:
 
 - **Error strings lack the code.** Node prints `TypeError [ERR_INVALID_ARG_TYPE]:
@@ -54,9 +56,6 @@ nothing on the board depends on them:
   programs branch on; only code that matches on the *string* notices.
 - **`process.emitWarning` only prints.** There is no `'warning'` event and no
   `--no-deprecation`.
-- **`process.stdin` on a terminal is a file stream**, not a TTY stream, until
-  `node:tty` lands in step 4: no raw mode, and a blocked read holds a
-  threadpool thread.
 
 ## Simplifications
 
@@ -74,18 +73,16 @@ Present, working, and cheaper than Node's.
 
 No decision has been made against these; they are queued.
 
-- **The mechanical `fs` family.** Each is the same ten-line shape as a binding
-  that already exists, and libuv has all of them: `chown`, `fchown`, `lchown`,
-  `fchmod`, `lchmod`, `futimes`, `lutimes` (each with its `Sync` form), and
-  `statfs`/`statfsSync`. Worth doing together, most naturally alongside `os` in
-  step 4 of [phase2-plan.md](phase2-plan.md).
-- **`constants` gaps.** We ship 146 entries against Node 18's 251 on the same
-  platform. About seventy of the difference is crypto and TLS (`SSL_OP_*`,
-  `RSA_*`, `TLS1_*`), which belongs with Phase 3, and six are `PRIORITY_*`,
-  which belongs with `os`. The genuine gaps are small and should be closed with
-  the above: `ENODATA`, `ENOSR`, `ENOSTR`, `ETIME`, `SIGPOLL`, `SIGPWR`,
-  `SIGSTKFLT`, `O_DIRECT`, `O_NOATIME`, `RTLD_DEEPBIND`, and the `UV_DIRENT_*`
-  and `COPYFILE_*` values Node mirrors into the flat table.
+- **Signal events.** `process.on('SIGINT', …)` registers a listener and nothing
+  ever calls it: there is no `uv_signal` binding yet. Signals still *arrive* —
+  the default action happens, and `child.kill()` and `process.kill()` send
+  them — but a program cannot intercept one, so graceful-shutdown handlers do
+  not run, and `tty.WriteStream` never emits `'resize'`. This is the most
+  likely of the gaps here to matter to real programs.
+- **`process.stdout` and `process.stderr` are not streams.** They have `write`,
+  `fd`, `isTTY` and an emitter's shape, which is what most code touches, but
+  not `columns`, `cork`, or `pipe` semantics. Scheduled with the `node` alias
+  in step 5 of [phase2-plan.md](phase2-plan.md).
 - **`fs.glob`/`globSync`** (Node 22+). Era code uses the npm `glob` package,
   which runs on this runtime today — it is in the test corpus. Building Node's
   own would duplicate that for nobody.

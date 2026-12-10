@@ -56,6 +56,9 @@ struct uv_stream_s *t2_net_stream_of(JSValue value);
 /* spawn, spawnSync and kill, behind node:child_process. See runtime/src/process.c. */
 void t2_register_process(JSContext *ctx, JSValue natives);
 
+/* Machine and system queries behind node:os. See runtime/src/os.c. */
+void t2_register_os(JSContext *ctx, JSValue natives);
+
 /* Reports an exception that escaped a callback invoked from inside a libuv
  * callback, where there is nowhere to throw it. */
 void t2_report_exception(JSContext *ctx, const char *where);

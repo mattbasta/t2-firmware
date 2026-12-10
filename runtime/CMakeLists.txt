@@ -22,6 +22,7 @@ add_executable(t2-node
     src/net.c
     src/timers.c
     src/process.c
+    src/os.c
     src/bundles/entry.c
     src/bundles/core_modules.c
 )

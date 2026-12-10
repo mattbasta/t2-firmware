@@ -20,20 +20,20 @@ being the thing the board actually runs.
 
 ## 0. Status
 
-**Steps 1, 2 and 3 are done, and blinky runs on the board.** `fs`, `net` and
-`child_process` are in, along with `constants`, real timers, and the argument
-validation and lifecycle fixes that running Node's own test suite forced
-(§6b). What remains is step 4 (`os`, `tty`, `dns`), step 5 (the `node` alias
-and firmware packaging) and the gate.
+**Steps 1 through 4 are done, and blinky runs on the board.** Every module the
+phase names is in — `fs`, `net`, `child_process`, `os`, `tty`, `dns.lookup` —
+along with `constants`, real timers, and the argument validation and lifecycle
+fixes that running Node's own test suite forced (§6b). What remains is step 5
+(the `node` alias and firmware packaging) and the gate.
 
 | | Eager | Lazy |
 |---|---|---|
-| Kernel | 39,712 B | — |
-| Core modules (twelve) | — | ~157 KB |
+| Kernel | 40,046 B | — |
+| Core modules (fifteen) | — | ~169 KB |
 
-Ten suites pass on x86-64, on mipsel under QEMU, and — for the eight that need
-no fixture tree — **on the Tessel itself**. The cross-built binary is 6,423,360
-bytes against the 8,893,391-byte Node 4 binary it replaces.
+Eleven suites pass on x86-64, on mipsel under QEMU, and — for the nine that
+need no fixture tree — **on the Tessel itself**. The cross-built binary is
+6,455,696 bytes against the 8,893,391-byte Node 4 binary it replaces.
 
 ### On the board, 2026-12-09
 
@@ -54,6 +54,18 @@ unmodified `node/tessel-export.js` beside it:
   `child_process` suites: all pass on the real 24KEc. This is the ring that
   signs off `child_process` (§6) — under QEMU libuv falls back to `fork`, here
   it does not.
+
+- `os` on the board reports what the board is: `Linux 3.18.17 mips`, one CPU,
+  60 MB of memory, `eth0=192.168.1.108/24`, and the MIPS errno table
+  (`ENOTEMPTY` 93, `EADDRINUSE` 125) rather than the one on the build machine.
+  The runtime's own resident memory, now that `process.memoryUsage()` is real:
+  4.8 MB.
+
+Two `os` assertions are skipped under QEMU and stand on the board, because
+they are about the machine and emulation changes the machine: a child `uname`
+is a host binary, and QEMU does not present the guest's `/proc` memory
+figures. The run has to declare itself emulated (`T2_TEST_EMULATED=1`, set by
+CI's QEMU step) for them to be skipped.
 
 Not exercised, deliberately: the reset path (`execSync('reboot')` and the
 SAMD21 reset line). Its five `execSync` calls are ordinary ones and the
@@ -344,7 +356,8 @@ worth listing because none came from reading a spec:
 - **Core subpath modules** (`fs/promises`, `timers/promises`, …) did not exist.
 
 `expected-failures.txt` holds what still fails, as a ratchet: the run fails on
-an unexpected result in either direction. As of step 3, 191 of 554 pass: fs and net 147 of
+an unexpected result in either direction. As of step 4, 199 of 561 pass (the eight `os` tests that do not need Node's
+internals among them): fs and net 147 of
 440 (eleven more than before `child_process` existed, since their tests spawn),
 child_process 44 of 114 with 37 of the rest being the `fork`/IPC omission, and
 no timeouts anywhere.

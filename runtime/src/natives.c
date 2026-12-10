@@ -527,6 +527,7 @@ void t2_register_natives(JSContext *ctx) {
     t2_register_net(ctx, natives);
     t2_register_timers(ctx, natives);
     t2_register_process(ctx, natives);
+    t2_register_os(ctx, natives);
 
     JS_SetPropertyStr(ctx, global, "__t2native", natives);
 

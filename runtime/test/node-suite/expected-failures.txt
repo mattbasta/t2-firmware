@@ -11,7 +11,6 @@ test-child-process-constructor.js { TypeError: The "options.file" argument must 
 test-child-process-cwd.js { AssertionError: 'undefined' strictEqual 'number'
 test-child-process-dgram-reuseport.js { Error: Cannot find module 'dgram': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
 test-child-process-disconnect.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
-test-child-process-double-pipe.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-child-process-env.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-child-process-exec-abortcontroller-promisified.js { AssertionError: Missing expected exception.
 test-child-process-exec-kill-throws.js { Error: Cannot find module 'internal/child_process'
@@ -258,12 +257,9 @@ test-net-allow-half-open-async-iter-destroy.js timed out
 test-net-allow-half-open-async-iter.js timed out
 test-net-autoselectfamily-attempt-timeout-cli-option.js TypeError: not a function
 test-net-autoselectfamily-attempt-timeout-default-value.js TypeError: not a function
-test-net-autoselectfamily-commandline-option.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-autoselectfamily-default.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-net-autoselectfamily-ipv4first.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-autoselectfamily.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-better-error-messages-path.js { AssertionError: Missing expected exception.
-test-net-better-error-messages-port-hostname.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-blocklist.js TypeError: not a function
 test-net-boundsocket-transfer-worker.js { Error: Cannot find module 'worker_threads'
 test-net-boundsocket.js TypeError: not a function
@@ -274,7 +270,6 @@ test-net-connect-abort-controller.js Mismatched <anonymous> function calls. Expe
 test-net-connect-buffer.js { AssertionError: undefined strictEqual true
 test-net-connect-buffer2.js { AssertionError: undefined strictEqual true
 test-net-connect-immediate-destroy.js { AssertionError: function should not have been called at    at call (native)
-test-net-connect-immediate-finish.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-connect-keepalive.js TypeError: cannot set property 'setKeepAlive' of null
 test-net-connect-memleak.js { Error: Cannot find module 'async_hooks'
 test-net-connect-no-arg.js { TypeError: The "options" argument must be of type object. Received undefined
@@ -287,7 +282,6 @@ test-net-connect-reset-after-destroy.js TypeError: not a function
 test-net-connect-reset-before-connected.js TypeError: not a function
 test-net-connect-reset-until-connected.js TypeError: not a function
 test-net-connect-reset.js TypeError: not a function
-test-net-dns-error.js { AssertionError: Error: EAI_NONAME: unknown node or service, getaddrinfo
 test-net-end-close.js { Error: Cannot find module 'internal/test/binding'
 test-net-isip.js { AssertionError: 0 strictEqual 6
 test-net-isipv6.js { AssertionError: false strictEqual true
@@ -350,3 +344,8 @@ test-net-write-arguments.js { AssertionError: Missing expected exception.
 test-net-write-cb-on-destroy-before-connect.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-net-write-fully-async-buffer.js TypeError: not a function
 test-net-write-fully-async-hex-string.js TypeError: not a function
+test-os-checked-function.js { Error: Cannot find module 'internal/test/binding'
+test-os-constants-signals.js { Error: Cannot find module 'node:test'
+test-os-fast.js { Error: Cannot find module 'internal/test/binding'
+test-os-process-priority.js { TypeError: The "pid" argument must be of type number. Received null
+test-os-userinfo-handles-getter-errors.js { AssertionError: userInfo crashes
