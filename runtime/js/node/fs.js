@@ -1487,10 +1487,9 @@ function getStreamClasses() {
             this.path = streamPath === null || streamPath === undefined ? null : getPath(streamPath);
             this.flags = opts.flags ?? 'r';
             this.mode = opts.mode ?? 0o666;
-            this.fd = opts.fd ?? null;
+            adoptStreamFd(this, opts);
             this.start = opts.start;
             this.end = opts.end ?? Infinity;
-            this.autoClose = opts.autoClose ?? opts.fd === undefined;
             this.bytesRead = 0;
             this.pos = this.start;
 
@@ -1575,9 +1574,8 @@ function getStreamClasses() {
             this.path = streamPath === null || streamPath === undefined ? null : getPath(streamPath);
             this.flags = opts.flags ?? 'w';
             this.mode = opts.mode ?? 0o666;
-            this.fd = opts.fd ?? null;
+            adoptStreamFd(this, opts);
             this.start = opts.start;
-            this.autoClose = opts.autoClose ?? opts.fd === undefined;
             this.bytesWritten = 0;
             this.pos = this.start;
             this.encoding = opts.encoding ?? 'utf8';
@@ -1668,6 +1666,40 @@ function getStreamClasses() {
     return streamClasses;
 }
 
+// options.fd for a stream: a number, or a FileHandle to borrow one from.
+//
+// It used to be stored as given and handed to the binding, where an object
+// coerced to 0 — so createReadStream(null, { fd: fileHandle }) read from
+// *stdin*, and with an idle terminal blocked a threadpool thread for good.
+function adoptStreamFd(stream, opts) {
+    const value = opts.fd;
+
+    if (value === undefined || value === null) {
+        stream.fd = null;
+        stream.autoClose = opts.autoClose ?? true;
+
+        return;
+    }
+
+    if (typeof value === 'object' && value[kFileHandle]) {
+        stream.fd = value.fd;
+        stream.autoClose = opts.autoClose ?? true;
+        stream[kFileHandle] = value;
+
+        // If the handle is closed out from under the stream, the stream is over.
+        value.once('close', () => {
+            stream.fd = null;
+            stream.destroy();
+        });
+
+        return;
+    }
+
+    // Node closes a descriptor it was handed unless told not to.
+    stream.fd = getFd(value);
+    stream.autoClose = opts.autoClose ?? true;
+}
+
 function readyStream(stream) {
     stream.emit('open', stream.fd);
     stream.emit('ready');
@@ -1696,8 +1728,18 @@ function closeStream(stream, err, callback) {
     }
 
     const fd = stream.fd;
+    const fileHandle = stream[kFileHandle];
 
     stream.fd = null;
+
+    // A borrowed FileHandle is closed through the handle, so its own state and
+    // its 'close' event stay true.
+    if (fileHandle) {
+        fileHandle.close().then(() => finish(), finish);
+
+        return;
+    }
+
     binding.close(fd, guard(finish));
 }
 
@@ -1985,9 +2027,39 @@ function opendir(dirPath, options, callback) {
 // caller can close it (or let `await using` do it) without reaching back into
 // the callback API.
 
+// Brands a FileHandle, and names the stream property that borrows one.
+const kFileHandle = Symbol('FileHandle');
+const kEmitter = Symbol('emitter');
+
 class FileHandle {
     constructor(fd) {
         this.fd = fd;
+        this[kFileHandle] = true;
+    }
+
+    // Node's FileHandle is an EventEmitter, for its 'close' event. Delegated to
+    // one created on first use rather than inherited, so that require('fs')
+    // does not have to load node:events for a class most programs never touch.
+    on(event, listener) {
+        emitterOf(this).on(event, listener);
+
+        return this;
+    }
+
+    once(event, listener) {
+        emitterOf(this).once(event, listener);
+
+        return this;
+    }
+
+    off(event, listener) {
+        emitterOf(this).off(event, listener);
+
+        return this;
+    }
+
+    emit(event, ...args) {
+        return this[kEmitter] ? this[kEmitter].emit(event, ...args) : false;
     }
 
     async read(buffer, offset, length, position) {
@@ -2067,22 +2139,53 @@ class FileHandle {
     }
 
     createReadStream(options) {
-        return createReadStream(null, { ...getOptions(options, {}), fd: this.fd });
+        return createReadStream(null, { ...getOptions(options, {}), fd: this });
     }
 
     createWriteStream(options) {
-        return createWriteStream(null, { ...getOptions(options, {}), fd: this.fd });
+        return createWriteStream(null, { ...getOptions(options, {}), fd: this });
     }
 
     close() {
+        // Closing twice is a no-op, as it is on Node, and the descriptor reads
+        // as -1 afterwards so a late read fails with EBADF instead of touching
+        // whatever the number has been reused for.
+        if (this.fd === -1) {
+            return Promise.resolve();
+        }
+
+        const fd = this.fd;
+
+        this.fd = -1;
+
         return new Promise((resolve, reject) => {
-            binding.close(this.fd, guard(err => (err ? reject(err) : resolve())));
+            binding.close(fd, guard(err => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve();
+                    this.emit('close');
+                }
+            }));
         });
     }
 
     [Symbol.asyncDispose]() {
         return this.close();
     }
+}
+
+FileHandle.prototype.addListener = FileHandle.prototype.on;
+FileHandle.prototype.removeListener = FileHandle.prototype.off;
+
+function emitterOf(handle) {
+    if (!handle[kEmitter]) {
+        const EventEmitter = require('events');
+
+        handle[kEmitter] = new EventEmitter();
+    }
+
+    return handle[kEmitter];
 }
 
 // --- ownership, modes and times ----------------------------------------------

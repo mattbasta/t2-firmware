@@ -270,7 +270,18 @@ static JSValue t2_handle_close(JSContext *ctx, JSValue this_val, int argc, JSVal
         return JS_EXCEPTION;
     }
 
+    /* A callback this layer accepts is called exactly once (layering.md), and
+     * that has to hold for a second close() too: Socket._destroy finishes
+     * tearing the stream down from this callback, so dropping it left the
+     * socket never emitting 'close'. If the handle is still on its way down,
+     * ride that close; if it is already down, there is nothing to wait for. */
     if (uv_is_closing(&s->h.handle)) {
+        if (!s->closed && JS_IsUndefined(s->on_close)) {
+            s->on_close = JS_DupValue(ctx, argv[0]);
+        } else {
+            t2_net_call(ctx, argv[0], 0, NULL);
+        }
+
         return JS_UNDEFINED;
     }
 
@@ -280,6 +291,27 @@ static JSValue t2_handle_close(JSContext *ctx, JSValue this_val, int argc, JSVal
     uv_close(&s->h.handle, t2_handle_close_cb);
 
     return JS_UNDEFINED;
+}
+
+/* guess(fd) -> 'tcp' | 'pipe' | 'tty' | 'file' | 'unknown'
+ *
+ * For server.listen({ fd }): the descriptor has to be identified before a
+ * handle is opened on it, because closing a handle that turned out to be the
+ * wrong kind closes the descriptor — and the descriptor may be stdin. */
+static JSValue t2_net_guess(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    int32_t fd;
+
+    if (JS_ToInt32(ctx, &fd, argv[0])) {
+        return JS_EXCEPTION;
+    }
+
+    switch (uv_guess_handle(fd)) {
+        case UV_TCP: return JS_NewString(ctx, "tcp");
+        case UV_NAMED_PIPE: return JS_NewString(ctx, "pipe");
+        case UV_TTY: return JS_NewString(ctx, "tty");
+        case UV_FILE: return JS_NewString(ctx, "file");
+        default: return JS_NewString(ctx, "unknown");
+    }
 }
 
 /* --- reading --------------------------------------------------------------- */
@@ -1036,6 +1068,7 @@ void t2_register_net(JSContext *ctx, JSValue natives) {
     JS_SetPropertyStr(ctx, net, "pipe", JS_NewCFunction(ctx, t2_new_pipe, "pipe", 0));
     JS_SetPropertyStr(ctx, net, "tcp", JS_NewCFunction(ctx, t2_new_tcp, "tcp", 0));
     JS_SetPropertyStr(ctx, net, "lookup", JS_NewCFunction(ctx, t2_net_lookup, "lookup", 3));
+    JS_SetPropertyStr(ctx, net, "guess", JS_NewCFunction(ctx, t2_net_guess, "guess", 1));
 
     JS_SetPropertyStr(ctx, natives, "net", net);
 }

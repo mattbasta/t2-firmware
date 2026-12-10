@@ -674,6 +674,28 @@ async function asyncTests() {
 
     eq(fs.readFileSync(path.join(adir, 'fh.txt'), 'utf8'), 'through', 'FileHandle wrote to the file');
 
+    // A FileHandle passed as a stream's fd is read from — it was once coerced
+    // to descriptor 0, so the stream read standard input instead of the file.
+    const shandle = await fs.promises.open(path.join(adir, 'fh.txt'), 'r');
+    const handleEvents = [];
+
+    shandle.on('close', () => handleEvents.push('close'));
+
+    const viaHandle = await new Promise((resolve, reject) => {
+        const chunks = [];
+        const rs = fs.createReadStream(null, { fd: shandle });
+
+        rs.on('data', chunk => chunks.push(chunk));
+        rs.on('error', reject);
+        rs.on('close', () => resolve(Buffer.concat(chunks).toString()));
+    });
+
+    eq(viaHandle, 'through', 'createReadStream({ fd: FileHandle }) reads that file');
+    eq(shandle.fd, -1, 'the stream closed the handle it borrowed');
+    eq(handleEvents.join(), 'close', "FileHandle emits 'close'");
+    eq(await shandle.close(), undefined, 'closing a FileHandle twice is harmless');
+    throws(() => fs.createReadStream(null, { fd: 'zero' }), 'ERR_INVALID_ARG_TYPE', 'a string is not a stream fd');
+
     const rehandle = await fs.promises.open(path.join(adir, 'fh.txt'), 'r');
 
     eq(await rehandle.readFile('utf8'), 'through', 'a fresh FileHandle reads from the start');

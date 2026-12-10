@@ -266,6 +266,22 @@ export function createProcess(native, argv) {
     process.stdout = makeStdioWriter(native, 1);
     process.stderr = makeStdioWriter(native, 2);
 
+    // An unhandled rejection is an uncaught exception, as it has been on Node
+    // since v15 — unless something listens for 'unhandledRejection', in which
+    // case it is theirs. Left to txiki, the loop drained first and 'exit'
+    // handlers were told the code was 0 before the process went on to exit 1.
+    globalThis.addEventListener('unhandledrejection', event => {
+        event.preventDefault();
+
+        if (process.listenerCount('unhandledRejection') > 0) {
+            process.emit('unhandledRejection', event.reason, event.promise);
+
+            return;
+        }
+
+        handleUncaught(event.reason);
+    });
+
     // Natural termination: txiki fires beforeunload on the global when the loop
     // drains (deps/txiki.js/src/vm.c). It is cancelable, so we must not
     // preventDefault — we only want the notification. tessel-export.js relies on

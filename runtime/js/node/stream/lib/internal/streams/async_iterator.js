@@ -3,6 +3,7 @@
 //   License: MIT (Joyent, Inc. and other Node contributors).
 //   Harvested 2026-09-08.
 //   Local modifications: inherits -> util.inherits, util-deprecate -> util.deprecate, string_decoder/ -> string_decoder.
+//   Also: finished() is called with { writable: false }, so a half-open Duplex ends iteration.
 //
 // After harvest this is first-party code (runtime/DEPENDENCIES.md, tier 2).
 
@@ -159,7 +160,11 @@ var createReadableStreamAsyncIterator = function createReadableStreamAsyncIterat
     writable: true
   }), _Object$create));
   iterator[kLastPromise] = null;
-  finished(stream, function (err) {
+  // Local modification (Tessel 2 runtime): { writable: false }. Iterating reads
+  // a stream, so it is over when the readable side is. Upstream waits for the
+  // writable side as well, which on a half-open Duplex — a socket whose peer
+  // has finished sending — never ends, and `for await` never returned.
+  finished(stream, { writable: false }, function (err) {
     if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
       var reject = iterator[kLastReject];
       // reject if we are waiting for data in the Promise

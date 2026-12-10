@@ -262,6 +262,172 @@ async function endpointErrors() {
     await anyClosed;
 }
 
+// Each of these once hung, and was found by Node's own test suite timing out.
+async function lifecycle() {
+    const { Writable, Duplex } = require('stream');
+    const server = net.createServer(conn => {
+        conn.resume();
+        conn.on('end', () => conn.end());
+    });
+
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+
+    const port = server.address().port;
+
+    // end() before the connection exists still has to send a FIN once it does.
+    const early = net.connect(port, '127.0.0.1');
+
+    early.end();
+    await once(early, 'close');
+    eq(early.destroyed, true, 'end() before connect still closes the socket');
+
+    // A net.Socket outlives its connection: reconnecting from 'close' works.
+    const again = new net.Socket();
+    let cycles = 0;
+
+    await new Promise(resolve => {
+        again.on('connect', () => again.end('x'));
+        again.on('close', () => {
+            if (++cycles === 2) {
+                resolve();
+            } else {
+                again.connect(port, '127.0.0.1');
+            }
+        });
+        again.resume();
+        again.connect(port, '127.0.0.1');
+    });
+    eq(cycles, 2, 'a closed socket can be connected again');
+    eq(again.bytesWritten, 1, 'and its counters restart with the connection');
+
+    // options.lookup replaces the resolver, and 'lookup' reports what it said.
+    let lookups = 0;
+    const custom = net.connect({
+        host: 'not-a-real-host.invalid',
+        port,
+        // Modern Node resolves through a different path when it races address
+        // families; this pins the classic one, where 'lookup' is emitted.
+        autoSelectFamily: false,
+        lookup(host, options, callback) {
+            lookups++;
+
+            // Asynchronously, as a real resolver answers — and so the 'lookup'
+            // listener below is attached before the answer arrives.
+            process.nextTick(() => {
+                if (options.all) {
+                    callback(null, [{ address: '127.0.0.1', family: 4 }]);
+                } else {
+                    callback(null, '127.0.0.1', 4);
+                }
+            });
+        }
+    });
+    const seen = [];
+
+    custom.on('lookup', (err, address, family, host) => seen.push(`${address}/${family}/${host}`));
+    await once(custom, 'connect');
+    eq(lookups, 1, 'a custom lookup is called instead of the resolver');
+    eq(seen.join(), '127.0.0.1/4/not-a-real-host.invalid', "'lookup' reports the answer");
+    custom.destroy();
+
+    // A socket is not idle once it is destroyed, so it cannot time out.
+    const dead = net.connect(port, '127.0.0.1');
+
+    await once(dead, 'connect');
+    dead.destroy();
+
+    let timedOut = false;
+
+    eq(dead.setTimeout(1, () => { timedOut = true; }), dead, 'setTimeout on a destroyed socket returns it');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    eq(timedOut, false, 'and never fires');
+
+    // 'end' listeners still see a writable socket: the auto-end comes a tick
+    // later, so a caller can send a last word from its own 'end' handler.
+    const ender = net.createServer(conn => conn.end());
+
+    ender.listen(0, '127.0.0.1');
+    await once(ender, 'listening');
+
+    const polite = net.connect(ender.address().port, '127.0.0.1');
+    let writableAtEnd;
+
+    polite.on('end', () => { writableAtEnd = polite.writable; });
+    polite.resume();
+    await once(polite, 'close');
+    eq(writableAtEnd, true, "the socket is still writable inside its own 'end' listener");
+
+    const enderClosed = once(ender, 'close');
+
+    ender.close();
+    await enderClosed;
+
+    const closed = once(server, 'close');
+
+    server.close();
+    await closed;
+
+    // maxConnections: the extra connection is accepted and dropped, and the
+    // server hears about it through 'drop'.
+    const limited = net.createServer(conn => conn.resume());
+
+    limited.maxConnections = 1;
+    limited.listen(0, '127.0.0.1');
+    await once(limited, 'listening');
+
+    const first = net.connect(limited.address().port, '127.0.0.1');
+
+    await once(first, 'connect');
+
+    const dropped = once(limited, 'drop');
+    const second = net.connect(limited.address().port, '127.0.0.1');
+
+    second.on('error', () => {});
+    second.resume();
+
+    const info = await dropped;
+
+    eq(info.remoteAddress, '127.0.0.1', "'drop' describes the refused connection");
+    await once(second, 'close');
+    first.destroy();
+
+    const limitedClosed = once(limited, 'close');
+
+    limited.close();
+    await limitedClosed;
+
+    // Two stream behaviours every socket rests on. A failed write on an
+    // autoDestroy stream raises 'error' — it used to raise only 'close', so an
+    // EPIPE on a socket was silent.
+    const events = [];
+
+    await new Promise(resolve => {
+        const w = new Writable({ autoDestroy: true, write(chunk, enc, cb) { cb(new Error('boom')); } });
+
+        w.on('error', err => events.push(`error:${err.message}`));
+        w.on('close', () => {
+            events.push('close');
+            resolve();
+        });
+        w.write('x');
+    });
+    eq(events.join(), 'error:boom,close', "a failed write emits 'error' and then 'close'");
+
+    // And iterating a half-open Duplex finishes when the readable side does.
+    const half = new Duplex({ allowHalfOpen: true, read() {}, write(chunk, enc, cb) { cb(); } });
+    let iterated = '';
+
+    half.push('abc');
+    half.push(null);
+
+    for await (const chunk of half) {
+        iterated += chunk;
+    }
+
+    eq(iterated, 'abc', 'for await over a half-open Duplex completes');
+}
+
 async function halfOpen() {
     const sockPath = path.join(dir, 'half.sock');
     const server = net.createServer({ allowHalfOpen: true }, conn => {
@@ -354,12 +520,17 @@ async function main() {
     await hostnameResolution();
     await errorPaths();
     await endpointErrors();
+    await lifecycle();
     await halfOpen();
     await eventOrdering();
     await largeTransfer();
 }
 
 main().then(() => {
+    // unref() before listen() has to be remembered, not dropped: if it were,
+    // this server would hold the process open and the suite would never exit.
+    net.createServer().unref().listen(0);
+
     fs.rmSync(dir, { recursive: true, force: true });
     console.log(fail === 0 ? 'NET: all pass' : `NET: ${fail} FAILURES`);
     process.exitCode = fail === 0 ? 0 : 1;

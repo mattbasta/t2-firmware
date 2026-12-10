@@ -21,7 +21,6 @@ test-fs-exists.js { TypeError: The URL must be of scheme file
 test-fs-existssync-memleak-longpath.js { Error: Cannot find module 'internal/test/binding'
 test-fs-fchmod.js { TypeError: The "fd" argument must be of type number. Received boolean
 test-fs-fchown.js { TypeError: The "fd" argument must be of type number. Received string
-test-fs-filehandle-use-after-close.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-filehandle.js { Error: Cannot find module 'internal/test/binding'
 test-fs-internal-assertencoding.js { AssertionError: Missing expected exception.
 test-fs-lchown.js { AssertionError: Missing expected exception.
@@ -49,7 +48,6 @@ test-fs-promises-file-handle-op-errors.js { Error: Cannot find module 'internal/
 test-fs-promises-file-handle-pull.js { Error: Cannot find module 'stream/iter'
 test-fs-promises-file-handle-pullsync.js { Error: Cannot find module 'stream/iter'
 test-fs-promises-file-handle-read-worker.js { Error: Cannot find module 'worker_threads'
-test-fs-promises-file-handle-read.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-file-handle-readFile.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-file-handle-stream.js { Error: Cannot find module 'stream/consumers'
 test-fs-promises-file-handle-sync.js AssertionError: Missing expected rejection.
@@ -117,7 +115,6 @@ test-fs-stream-construct-compat-error-write.js 09/09/2026, 05:12:09 AM start tes
 test-fs-stream-construct-compat-graceful-fs.js Mismatched ReadStream$open function calls. Expected exactly 1, actual 0.
 test-fs-stream-construct-compat-old-node.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-fs-stream-fs-options.js { AssertionError: createWriteStream options.fs.open should throw if isn't a function
-test-fs-stream-options.js { AssertionError: Missing expected exception.
 test-fs-stream-windows-handle.js { AssertionError: Missing expected exception.
 test-fs-symlink.js { TypeError: The "target" argument must be of type string, Buffer, or URL. Received boolean
 test-fs-sync-fd-leak.js { Error: Cannot find module 'internal/test/binding'
@@ -187,7 +184,6 @@ test-fs-write-stream-encoding.js TypeError: Unknown encoding: latin1
 test-fs-write-stream-end.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-fs-write-stream-err.js first cb
 test-fs-write-stream-file-handle-2.js { AssertionError: expected at least one call to fileHandle.write or fileHandle.writev, got 0
-test-fs-write-stream-file-handle.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-write-stream-flush.js { Error: Cannot find module 'node:test'
 test-fs-write-stream-fs.js Mismatched open function calls. Expected exactly 1, actual 0.
 test-fs-write-stream-patch-open.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
@@ -212,7 +208,6 @@ test-net-better-error-messages-port-hostname.js { Error: Cannot find module 'os'
 test-net-blocklist.js TypeError: not a function
 test-net-boundsocket-transfer-worker.js { Error: Cannot find module 'worker_threads'
 test-net-boundsocket.js TypeError: not a function
-test-net-bytes-stats.js timed out
 test-net-bytes-written-large.js { AssertionError: 0 strictEqual 10000000
 test-net-child-process-connect-reset.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-client-bind-twice.js { AssertionError: function should not have been called at    at call (native)
@@ -227,16 +222,13 @@ test-net-connect-no-arg.js { TypeError: The "options" argument must be of type o
 test-net-connect-nodelay.js TypeError: cannot set property 'setNoDelay' of null
 test-net-connect-options-fd.js { Error: Cannot find module 'internal/test/binding'
 test-net-connect-options-invalid.js { AssertionError: Missing expected exception.
-test-net-connect-options-ipv6.js { Error: EAI_AGAIN: temporary failure, getaddrinfo
 test-net-connect-options-port.js { Error: Cannot find module 'dns': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
 test-net-connect-paused-connection.js TypeError: not a function
 test-net-connect-reset-after-destroy.js TypeError: not a function
 test-net-connect-reset-before-connected.js TypeError: not a function
 test-net-connect-reset-until-connected.js TypeError: not a function
 test-net-connect-reset.js TypeError: not a function
-test-net-dns-custom-lookup.js timed out
 test-net-dns-error.js { AssertionError: Error: EAI_NONAME: unknown node or service, getaddrinfo
-test-net-dns-lookup.js Mismatched <anonymous> function calls. Expected at least 1, actual 0.
 test-net-end-close.js { Error: Cannot find module 'internal/test/binding'
 test-net-isip.js { AssertionError: 0 strictEqual 6
 test-net-isipv6.js { AssertionError: false strictEqual true
@@ -245,7 +237,6 @@ test-net-listen-after-destroying-stdin.js TypeError: cannot read property 'destr
 test-net-listen-close-server-callback-is-not-function.js TypeError: The "listener" argument must be of type Function. Received type string
 test-net-listen-close-server.js { AssertionError: function should not have been called at    at call (native)
 test-net-listen-exclusive-random-ports.js { Error: Cannot find module 'cluster'
-test-net-listen-fd0.js timed out
 test-net-listen-handle-in-cluster-1.js { Error: Cannot find module 'cluster'
 test-net-listen-handle-in-cluster-2.js { Error: Cannot find module 'cluster'
 test-net-listen-invalid-port.js { AssertionError: Missing expected exception.
@@ -269,28 +260,21 @@ test-net-server-call-listen-multiple-times.js { AssertionError: Missing expected
 test-net-server-capture-rejection.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-net-server-close-before-calling-lookup-callback.js { Error: EINVAL: invalid argument, bind
 test-net-server-close-before-ipc-response.js { Error: Cannot find module 'cluster'
-test-net-server-drop-connections.js { AssertionError: function should not have been called at    at call (native)
 test-net-server-keepalive.js { AssertionError: The input did not match the regular expression /^2|3$/.
 test-net-server-listen-handle.js { Error: Cannot find module 'internal/test/binding'
 test-net-server-listen-options-signal.js { AssertionError: Missing expected exception.
 test-net-server-listen-options.js { AssertionError: Missing expected exception.
 test-net-server-listen-path.js { AssertionError: 0 notStrictEqual 0
-test-net-server-max-connections-close-makes-more-available.js timed out
-test-net-server-max-connections.js timed out
 test-net-server-nodelay.js { AssertionError: function should not have been called at    at apply (native)
 test-net-server-options.js { AssertionError: Missing expected exception.
 test-net-server-pause-on-connect.js { AssertionError: data event should not have happened yet
 test-net-server-reset.js TypeError: not a function
 test-net-server-transfer-worker.js { Error: Cannot find module 'worker_threads'
-test-net-server-unref-persistent.js TypeError: not a function
 test-net-socket-byteswritten.js { AssertionError: 0 strictEqual 7
 test-net-socket-connect-invalid-autoselectfamily.js { AssertionError: Missing expected exception.
 test-net-socket-connect-invalid-autoselectfamilyattempttimeout.js { AssertionError: Missing expected exception.
 test-net-socket-connecting.js { AssertionError: undefined strictEqual true
 test-net-socket-constructor.js { Error: Cannot find module 'cluster'
-test-net-socket-end-before-connect.js timed out
-test-net-socket-end-callback.js timed out
-test-net-socket-local-address.js timed out
 test-net-socket-ready-without-cb.js { Error: EINVAL: invalid argument, bind
 test-net-socket-reset-send.js TypeError: not a function
 test-net-socket-reset-twice.js TypeError: not a function

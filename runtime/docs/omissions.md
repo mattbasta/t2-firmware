@@ -116,6 +116,21 @@ and `Symbol.asyncIterator`. Of the gaps, `autoDestroy` and the state getters are
 the only ones a moderately recent package is likely to touch; the rest are
 Node 16-and-later conveniences.
 
+**Two defects in the port itself, both fixed locally.** `autoDestroy` is off by
+default in v3.6.2, so upstream seldom exercised it; `net.Socket` and the `fs`
+streams turn it on, as Node's do, and that exposed two things Node's own test
+suite caught as hangs:
+
+- A failed write on an autoDestroy stream raised `'close'` and never `'error'`
+  — `onwriteError` marked the error as emitted before handing it to
+  `destroy()`, which then declined to emit it. An `EPIPE` on a socket was
+  silent.
+- `for await` over a half-open `Duplex` never finished, because the async
+  iterator waited for the writable side too.
+
+Both carry a "Local modification" comment at the site and a line in the file's
+provenance header.
+
 **The trap this replaced.** A `net` bug was first explained as our older streams
 diverging from Node's, which was wrong and pointed at the wrong layer. The
 streams agreed; the difference was between our `net.js` and Node's. Node's

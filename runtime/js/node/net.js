@@ -161,8 +161,12 @@ class Socket extends Duplex {
     constructor(options = {}) {
         const opts = typeof options === 'object' && options !== null ? options : {};
 
+        // allowHalfOpen is handed to Duplex as true and enforced here instead.
+        // Duplex arms its auto-end with a single once('end'), which the first
+        // connection uses up — and a net.Socket can be connected again after it
+        // closes, so the rule has to outlive one connection.
         super({
-            allowHalfOpen: opts.allowHalfOpen === true,
+            allowHalfOpen: true,
             autoDestroy: true,
             emitClose: true,
             decodeStrings: false,
@@ -174,6 +178,18 @@ class Socket extends Duplex {
         this._pendingConnect = null;
         this._reading = false;
         this._wantRead = false;
+        this._refed = true;
+
+        this.allowHalfOpen = opts.allowHalfOpen === true;
+        this.on('end', () => {
+            // A tick later, as Duplex does it: the caller's own 'end' listeners
+            // still see a writable socket and may send a last word.
+            process.nextTick(() => {
+                if (!this.allowHalfOpen && !this.writableEnded && !this.destroyed) {
+                    this.end();
+                }
+            });
+        });
 
         this.connecting = false;
         this.bytesRead = 0;
@@ -231,6 +247,22 @@ class Socket extends Duplex {
             options = { ...options, port: validatePort(options.port) };
         }
 
+        if (options.lookup !== undefined && typeof options.lookup !== 'function') {
+            throw invalidArg('options.lookup', 'function', options.lookup);
+        }
+
+        // A net.Socket outlives its connection: code reconnects the same object
+        // from its own 'close' handler. Without this the stream stays destroyed,
+        // so the new handle connects and then nothing reads from it.
+        if (this.destroyed) {
+            this._undestroy();
+            this._handle = null;
+            this._reading = false;
+            this._wantRead = false;
+            this.bytesRead = 0;
+            this.bytesWritten = 0;
+        }
+
         if (connectListener) {
             this.once('connect', connectListener);
         }
@@ -238,34 +270,76 @@ class Socket extends Duplex {
         this.connecting = true;
 
         if (options.path) {
-            this._handle = binding.pipe();
+            this._adopt(binding.pipe());
             this._connectHandle(options.path, undefined);
         } else if (isIP(options.host ?? '') !== 0) {
-            this._handle = binding.tcp();
+            this._adopt(binding.tcp());
             this._connectHandle(options.host, options.port);
         } else {
             // A name, so it has to be resolved first — the one asynchronous step
-            // before the connect itself.
+            // before the connect itself. options.lookup replaces the resolver,
+            // which is how callers pin, cache or fake DNS.
             const host = options.host ?? 'localhost';
+            const family = options.family ?? 0;
 
-            binding.lookup(host, options.family ?? 0, guard((err, addresses) => {
-                if (this.destroyed) {
-                    return;
-                }
-
-                if (err || addresses.length === 0) {
+            const resolved = guard((err, address, addressFamily) => {
+                // Destroyed while the lookup was out: there is nothing to
+                // connect, and `connecting` must not be left stuck on.
+                if (!this.connecting || this.destroyed) {
                     this.connecting = false;
-                    this.destroy(err ?? new Error(`getaddrinfo ENOTFOUND ${host}`));
 
                     return;
                 }
 
-                this._handle = binding.tcp();
-                this._connectHandle(addresses[0].address, options.port);
-            }));
+                this.emit('lookup', err ?? null, address, addressFamily, host);
+
+                if (err) {
+                    this.connecting = false;
+                    this.destroy(err);
+
+                    return;
+                }
+
+                if (isIP(address) === 0) {
+                    const invalid = new TypeError(`Invalid IP address: ${address}`);
+
+                    invalid.code = 'ERR_INVALID_IP_ADDRESS';
+                    this.connecting = false;
+                    this.destroy(invalid);
+
+                    return;
+                }
+
+                this._adopt(binding.tcp());
+                this._connectHandle(address, options.port);
+            });
+
+            if (options.lookup) {
+                options.lookup(host, { family, hints: options.hints ?? 0, all: false }, resolved);
+            } else {
+                binding.lookup(host, family, (err, addresses) => {
+                    if (!err && addresses.length === 0) {
+                        err = Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), {
+                            code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname: host
+                        });
+                    }
+
+                    resolved(err, addresses?.[0]?.address, addresses?.[0]?.family);
+                });
+            }
         }
 
         return this;
+    }
+
+    // Takes ownership of a handle, applying an unref() that arrived before
+    // there was anything to unref.
+    _adopt(handle) {
+        this._handle = handle;
+
+        if (!this._refed) {
+            handle.unref();
+        }
     }
 
     _connectHandle(target, port) {
@@ -400,7 +474,7 @@ class Socket extends Duplex {
         }
 
         if (!this._handle || this.destroyed) {
-            callback(new Error('This socket is closed'));
+            callback(Object.assign(new Error('Socket is closed'), { code: 'ERR_SOCKET_CLOSED' }));
 
             return;
         }
@@ -431,6 +505,15 @@ class Socket extends Duplex {
     }
 
     _final(callback) {
+        // end() before the connection exists must still send a FIN once it
+        // does. Finishing now would report 'finish' and then connect anyway,
+        // with nothing left to shut the socket down — it stayed open forever.
+        if (this.connecting) {
+            this.once('connect', () => this._final(callback));
+
+            return;
+        }
+
         if (!this._handle || this.destroyed) {
             callback();
 
@@ -528,7 +611,15 @@ class Socket extends Duplex {
                 throw invalidArg('callback', 'function', callback);
             }
 
-            this.once('timeout', callback);
+            // Nothing will ever be idle on a destroyed socket, so there is
+            // nothing to time out; arming a timer here fired 'timeout' on it.
+            if (!this.destroyed) {
+                this.once('timeout', callback);
+            }
+        }
+
+        if (this.destroyed) {
+            return this;
         }
 
         this._timeout = msecs > 0 ? msecs : null;
@@ -556,7 +647,13 @@ class Socket extends Duplex {
         }
     }
 
+    // Remembered as well as applied: called before the handle exists — while a
+    // hostname is still resolving, or before listen() — the request would
+    // otherwise be lost and the process held open by a socket its owner had
+    // explicitly let go of.
     ref() {
+        this._refed = true;
+
         if (this._handle) {
             this._handle.ref();
         }
@@ -565,6 +662,8 @@ class Socket extends Duplex {
     }
 
     unref() {
+        this._refed = false;
+
         if (this._handle) {
             this._handle.unref();
         }
@@ -618,7 +717,9 @@ class Server extends EventEmitter {
         this._handle = null;
         this._connections = 0;
         this._closed = false;
+        this._refed = true;
         this.listening = false;
+        this.maxConnections = undefined;
 
         if (connectionListener) {
             this.on('connection', connectionListener);
@@ -651,6 +752,40 @@ class Server extends EventEmitter {
         // Linux accepts IPv4 too — so "localhost" reaches the server whichever
         // family it resolves to — and falls back to IPv4 only where there is no
         // IPv6 at all.
+        // An existing descriptor. Identified before a handle is opened on it:
+        // closing a handle that turned out to be the wrong kind closes the
+        // descriptor, which here may well be stdin.
+        if (typeof options.fd === 'number') {
+            const kind = binding.guess(options.fd);
+
+            if (kind !== 'tcp' && kind !== 'pipe') {
+                const err = Object.assign(new Error('listen EINVAL: invalid argument'), {
+                    code: 'EINVAL', errno: -22, syscall: 'listen'
+                });
+
+                process.nextTick(() => this.emit('error', err));
+
+                return this;
+            }
+
+            try {
+                const handle = kind === 'tcp' ? binding.tcp() : binding.pipe();
+
+                handle.open(options.fd);
+                handle.listen(backlog, guard(err => this._onConnection(err)));
+                this._adoptHandle(handle);
+            } catch (err) {
+                process.nextTick(() => this.emit('error', err));
+
+                return this;
+            }
+
+            this.listening = true;
+            process.nextTick(() => this.emit('listening'));
+
+            return this;
+        }
+
         const candidates = options.path ? [options.path] : options.host ? [options.host] : ['::', '0.0.0.0'];
         const port = options.path ? undefined : options.port ?? 0;
         let failure;
@@ -661,7 +796,7 @@ class Server extends EventEmitter {
             try {
                 handle.bind(address, port ?? 0);
                 handle.listen(backlog, guard(err => this._onConnection(err)));
-                this._handle = handle;
+                this._adoptHandle(handle);
                 failure = undefined;
 
                 break;
@@ -698,6 +833,25 @@ class Server extends EventEmitter {
         const handle = this._handle.accept();
 
         if (handle === null) {
+            return;
+        }
+
+        // Over the limit: the connection is accepted and dropped, which is what
+        // tells the client, and 'drop' is how the server hears about it.
+        if (typeof this.maxConnections === 'number' && this._connections >= this.maxConnections) {
+            const local = handle.sockname(false) ?? {};
+            const remote = handle.sockname(true) ?? {};
+
+            handle.close(() => {});
+            this.emit('drop', {
+                localAddress: local.address,
+                localPort: local.port,
+                localFamily: local.family,
+                remoteAddress: remote.address,
+                remotePort: remote.port,
+                remoteFamily: remote.family
+            });
+
             return;
         }
 
@@ -763,7 +917,17 @@ class Server extends EventEmitter {
         }
     }
 
+    _adoptHandle(handle) {
+        this._handle = handle;
+
+        if (!this._refed) {
+            handle.unref();
+        }
+    }
+
     ref() {
+        this._refed = true;
+
         if (this._handle) {
             this._handle.ref();
         }
@@ -772,6 +936,8 @@ class Server extends EventEmitter {
     }
 
     unref() {
+        this._refed = false;
+
         if (this._handle) {
             this._handle.unref();
         }

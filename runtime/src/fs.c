@@ -223,6 +223,21 @@ static JSValue t2_fs_async_end(JSContext *ctx, t2_fs_req_t *fr, int r, const cha
         }                                                      \
     } while (0)
 
+/* A descriptor has to be a number. JS_ToInt32 would turn anything else into 0,
+ * and 0 is stdin: an object passed where an fd belonged was read as "read from
+ * standard input", which blocks a threadpool thread forever on an idle
+ * terminal. fs.js validates before calling; this is the layer that cannot be
+ * talked out of it. */
+static int t2_fs_get_fd(JSContext *ctx, int32_t *fd, JSValue value) {
+    if (!JS_IsNumber(value)) {
+        JS_ThrowTypeError(ctx, "file descriptor must be a number");
+
+        return -1;
+    }
+
+    return JS_ToInt32(ctx, fd, value);
+}
+
 /* --- stat ---------------------------------------------------------------- */
 
 static double t2_timespec_ms(uv_timespec_t ts) {
@@ -307,7 +322,7 @@ static JSValue t2_fs_lstat(JSContext *ctx, JSValue this_val, int argc, JSValue *
 static JSValue t2_fs_fstat(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd;
 
-    if (JS_ToInt32(ctx, &fd, argv[0])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
         return JS_EXCEPTION;
     }
 
@@ -369,7 +384,7 @@ static JSValue t2_fs_open(JSContext *ctx, JSValue this_val, int argc, JSValue *a
 static JSValue t2_fs_close(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd;
 
-    if (JS_ToInt32(ctx, &fd, argv[0])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
         return JS_EXCEPTION;
     }
 
@@ -402,7 +417,7 @@ static JSValue t2_fs_read(JSContext *ctx, JSValue this_val, int argc, JSValue *a
     int64_t offset, length, position;
     size_t buf_len;
 
-    if (JS_ToInt32(ctx, &fd, argv[0])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
         return JS_EXCEPTION;
     }
 
@@ -455,7 +470,7 @@ static JSValue t2_fs_write(JSContext *ctx, JSValue this_val, int argc, JSValue *
     int64_t offset, length, position;
     size_t buf_len;
 
-    if (JS_ToInt32(ctx, &fd, argv[0])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
         return JS_EXCEPTION;
     }
 
@@ -855,7 +870,7 @@ static JSValue t2_fs_ftruncate(JSContext *ctx, JSValue this_val, int argc, JSVal
     int32_t fd;
     int64_t len;
 
-    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt64(ctx, &len, argv[1])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToInt64(ctx, &len, argv[1])) {
         return JS_EXCEPTION;
     }
 
@@ -882,7 +897,7 @@ static JSValue t2_fs_ftruncate(JSContext *ctx, JSValue this_val, int argc, JSVal
 static JSValue t2_fs_fsync(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd;
 
-    if (JS_ToInt32(ctx, &fd, argv[0])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
         return JS_EXCEPTION;
     }
 
@@ -989,7 +1004,7 @@ static JSValue t2_fs_lchown(JSContext *ctx, JSValue this_val, int argc, JSValue 
 static JSValue t2_fs_fchown(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd, uid, gid;
 
-    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) {
         return JS_EXCEPTION;
     }
 
@@ -1016,7 +1031,7 @@ static JSValue t2_fs_fchown(JSContext *ctx, JSValue this_val, int argc, JSValue 
 static JSValue t2_fs_fchmod(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd, mode;
 
-    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &mode, argv[1])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToInt32(ctx, &mode, argv[1])) {
         return JS_EXCEPTION;
     }
 
@@ -1044,7 +1059,7 @@ static JSValue t2_fs_futime(JSContext *ctx, JSValue this_val, int argc, JSValue 
     int32_t fd;
     double atime, mtime;
 
-    if (JS_ToInt32(ctx, &fd, argv[0]) || JS_ToFloat64(ctx, &atime, argv[1]) ||
+    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToFloat64(ctx, &atime, argv[1]) ||
         JS_ToFloat64(ctx, &mtime, argv[2])) {
         return JS_EXCEPTION;
     }

@@ -3,6 +3,7 @@
 //   License: MIT (Joyent, Inc. and other Node contributors).
 //   Harvested 2026-09-08.
 //   Local modifications: inherits -> util.inherits, util-deprecate -> util.deprecate, string_decoder/ -> string_decoder.
+//   Also: onwriteError leaves errorEmitted to destroy() on autoDestroy streams (see markErrorEmitted).
 //
 // After harvest this is first-party code (runtime/DEPENDENCIES.md, tier 2).
 
@@ -398,6 +399,21 @@ function doWrite(stream, state, writev, len, chunk, encoding, cb) {
   if (state.destroyed) state.onwrite(new ERR_STREAM_DESTROYED('write'));else if (writev) stream._writev(chunk, state.onwrite);else stream._write(chunk, encoding, state.onwrite);
   state.sync = false;
 }
+// Local modification (Tessel 2 runtime). Upstream sets errorEmitted before
+// calling errorOrDestroy. On an autoDestroy stream that goes to destroy(err),
+// which sees the flag already set and emits only 'close' — so a failed write
+// never produced an 'error' event at all. v3 defaults autoDestroy to false and
+// rarely met this; net.Socket and the fs streams set it, as Node's do, which
+// meant an EPIPE on a socket was silent. Leave the flag for destroy() to set
+// when destroy() is where the error is going — but only then: a write on a
+// stream that is *already* destroyed reports through its callback and must not
+// also raise 'error', which is Node's behavior and what the flag still ensures.
+function markErrorEmitted(stream) {
+  var r = stream._readableState;
+  var w = stream._writableState;
+  var autoDestroy = (r && r.autoDestroy) || (w && w.autoDestroy);
+  if (!autoDestroy || w.destroyed) w.errorEmitted = true;
+}
 function onwriteError(stream, state, sync, er, cb) {
   --state.pendingcb;
   if (sync) {
@@ -407,13 +423,13 @@ function onwriteError(stream, state, sync, er, cb) {
     // this can emit finish, and it will always happen
     // after error
     process.nextTick(finishMaybe, stream, state);
-    stream._writableState.errorEmitted = true;
+    markErrorEmitted(stream);
     errorOrDestroy(stream, er);
   } else {
     // the caller expect this to happen before if
     // it is async
     cb(er);
-    stream._writableState.errorEmitted = true;
+    markErrorEmitted(stream);
     errorOrDestroy(stream, er);
     // this can emit finish, but finish must
     // always follow error
