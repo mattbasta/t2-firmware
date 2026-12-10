@@ -272,7 +272,91 @@ async function main() {
     throwsCode(() => process.kill(target.pid, 0), 'ESRCH', 'and a dead pid is ESRCH');
 }
 
-main().then(() => {
+// --- signals ----------------------------------------------------------------------
+//
+// Here rather than in the process suite because they need process.kill and a
+// child to be tested honestly.
+async function signals() {
+    const os = require('os');
+    const USR2 = os.constants.signals.SIGUSR2;
+
+    // A listener replaces the default action, and hears the name and number.
+    const heard = [];
+    const onUsr2 = (name, number) => heard.push(`${name}:${number}`);
+
+    process.on('SIGUSR2', onUsr2);
+    eq(process.listenerCount('SIGUSR2'), 1, 'a signal listener is registered');
+    process.kill(process.pid, 'SIGUSR2');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    eq(heard.join(), `SIGUSR2:${USR2}`, 'the listener receives the signal name and number');
+
+    process.kill(process.pid, 'SIGUSR2');
+    process.kill(process.pid, 'SIGUSR2');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    eq(heard.length >= 2, true, 'and keeps receiving it');
+    process.removeListener('SIGUSR2', onUsr2);
+    eq(process.listenerCount('SIGUSR2'), 0, 'until it is removed');
+
+    // once() fires once, and can be removed by the function that was passed.
+    let onceCount = 0;
+    const keepAlive = () => {};
+
+    process.on('SIGUSR2', keepAlive); // so the second signal is still caught
+    process.once('SIGUSR2', () => onceCount++);
+    process.kill(process.pid, 'SIGUSR2');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    process.kill(process.pid, 'SIGUSR2');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    eq(onceCount, 1, 'once() hears a signal once');
+
+    const never = () => {};
+
+    process.once('SIGUSR2', never);
+    process.removeListener('SIGUSR2', never);
+    eq(process.listenerCount('SIGUSR2'), 1, 'a once() listener is removable by its original function');
+    process.removeListener('SIGUSR2', keepAlive);
+
+    // Signals that cannot be caught say so.
+    throwsCode(() => process.on('SIGKILL', () => {}), 'EINVAL', 'SIGKILL cannot be listened for');
+    eq(process.listenerCount('SIGKILL'), 0, 'and the listener is not left registered');
+
+    // The reason any of this matters: a child that shuts down gracefully.
+    const graceful = cp.spawn(process.execPath, ['-e', `
+        process.on('SIGTERM', () => { console.log('cleaning up'); process.exit(0); });
+        console.log('ready');
+        setInterval(() => {}, 1000);
+    `]);
+    let said = '';
+
+    graceful.stdout.setEncoding('utf8');
+    await new Promise(resolve => graceful.stdout.on('data', chunk => {
+        said += chunk;
+
+        if (said.includes('ready')) {
+            resolve();
+        }
+    }));
+    graceful.kill('SIGTERM');
+
+    const [gracefulCode, gracefulSignal] = await once(graceful, 'close');
+
+    eq(gracefulCode, 0, 'a child with a SIGTERM handler exits with the code it chose');
+    eq(gracefulSignal, null, 'rather than dying of the signal');
+    eq(said.includes('cleaning up'), true, 'having run its handler');
+
+    // And one without a handler still dies of it.
+    const abrupt = cp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000); console.log("ready")']);
+
+    await once(abrupt.stdout, 'data');
+    abrupt.kill('SIGTERM');
+    eq((await once(abrupt, 'close'))[1], 'SIGTERM', 'a child with no handler is terminated by the signal');
+
+    // A listener must not hold the process open: this one is never removed, and
+    // the suite still has to exit.
+    process.on('SIGUSR1', () => {});
+}
+
+main().then(signals).then(() => {
     console.log(fail === 0 ? 'CHILD_PROCESS: all pass' : `CHILD_PROCESS: ${fail} FAILURES`);
     process.exitCode = fail === 0 ? 0 : 1;
 }, err => {

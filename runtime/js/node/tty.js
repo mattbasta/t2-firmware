@@ -74,14 +74,19 @@ class WriteStream extends net.Socket {
         if (size) {
             [this.columns, this.rows] = size;
         }
+
+        // The kernel says the window changed with SIGWINCH.
+        const onResize = () => this._refreshSize();
+
+        process.on('SIGWINCH', onResize);
+        this.once('close', () => process.removeListener('SIGWINCH', onResize));
     }
 
     getWindowSize() {
         return [this.columns, this.rows];
     }
 
-    // Re-read the window size; emits 'resize' if it changed. Node drives this
-    // from SIGWINCH, and signal events are not wired up yet, so it is callable.
+    // Re-read the window size; emits 'resize' if it changed.
     _refreshSize() {
         const size = this._handle?.windowSize();
 

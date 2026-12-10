@@ -29,11 +29,33 @@ function resolve(value) {
     return typeof value === 'function' ? value() : value;
 }
 
-function makeEmitter(target) {
+// What to do when an event's listener count changes. Only process uses it, for
+// signals, and only once the natives exist — so it starts as nothing.
+let listenersChanged = () => {};
+let watchedEvents = () => [];
+
+function makeEmitter(target, notify = false) {
+    const changed = event => {
+        if (notify) {
+            listenersChanged(event);
+        }
+    };
+
     const listeners = Object.create(null);
 
     function on(event, fn) {
         (listeners[event] ??= []).push(fn);
+
+        // The first listener for a signal is what starts watching for it. If
+        // that fails — SIGKILL cannot be caught — the listener was never
+        // really added, so take it back out before saying so.
+        try {
+            changed(event);
+        } catch (err) {
+            off(event, fn);
+
+            throw err;
+        }
 
         return target;
     }
@@ -42,10 +64,13 @@ function makeEmitter(target) {
         const list = listeners[event];
 
         if (list) {
-            const i = list.indexOf(fn);
+            // A once() listener is stored wrapped; removing it by the function
+            // the caller passed has to find the wrapper.
+            const i = list.findIndex(entry => entry === fn || entry.listener === fn);
 
             if (i !== -1) {
                 list.splice(i, 1);
+                changed(event);
             }
         }
 
@@ -57,6 +82,8 @@ function makeEmitter(target) {
             off(event, wrapper);
             fn(...args);
         };
+
+        wrapper.listener = fn;
 
         return on(event, wrapper);
     }
@@ -96,6 +123,10 @@ function makeEmitter(target) {
                 }
             } else {
                 delete listeners[event];
+            }
+
+            for (const key of event === undefined ? watchedEvents() : [event]) {
+                changed(key);
             }
 
             return target;
@@ -209,7 +240,7 @@ function handleUncaught(err) {
 
 const process = Object.create(null);
 
-const emitter = makeEmitter(process);
+const emitter = makeEmitter(process, true);
 
 let exited = false;
 
@@ -222,7 +253,52 @@ function runExitHandlers(code) {
     emitter.emit('exit', code);
 }
 
+// --- signals ------------------------------------------------------------------
+//
+// process.on('SIGINT', fn) has to *do* something: until a listener exists the
+// signal takes its default action, and from then on it is delivered here
+// instead. So the listener count drives a watcher in runtime/src/process.c —
+// started with the first listener, stopped with the last, at which point the
+// default action is back. That is the whole of Node's behavior, and it is what
+// makes graceful shutdown possible.
+function installSignals(native) {
+    const watchers = new Map();
+    const isSignal = name => typeof name === 'string' && name.startsWith('SIG') &&
+        typeof native.constants[name] === 'number';
+
+    watchedEvents = () => [...watchers.keys()];
+
+    listenersChanged = event => {
+        if (!isSignal(event)) {
+            return;
+        }
+
+        const count = emitter.listenerCount(event);
+
+        if (count > 0 && !watchers.has(event)) {
+            watchers.set(event, native.process.signalWatch(native.constants[event], signum => {
+                try {
+                    emitter.emit(event, event, signum);
+                } catch (err) {
+                    handleUncaught(err);
+                }
+
+                // Entered from the loop with nothing of the user's on the
+                // stack, so ticks and promise jobs can drain here as they do
+                // after a timer.
+                drainTicks();
+                native.runMicrotasks();
+            }));
+        } else if (count === 0 && watchers.has(event)) {
+            watchers.get(event).stop();
+            watchers.delete(event);
+        }
+    };
+}
+
 export function createProcess(native, argv) {
+    installSignals(native);
+
     Object.assign(process, {
         // Node's argv is [execPath, scriptPath, ...rest].
         argv,

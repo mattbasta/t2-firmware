@@ -33,7 +33,7 @@ fixes that running Node's own test suite forced (§6b). What remains is step 5
 
 Eleven suites pass on x86-64, on mipsel under QEMU, and — for the nine that
 need no fixture tree — **on the Tessel itself**. The cross-built binary is
-6,455,696 bytes against the 8,893,391-byte Node 4 binary it replaces.
+6,459,488 bytes against the 8,893,391-byte Node 4 binary it replaces.
 
 ### On the board, 2026-12-09
 
@@ -66,6 +66,10 @@ they are about the machine and emulation changes the machine: a child `uname`
 is a host binary, and QEMU does not present the guest's `/proc` memory
 figures. The run has to declare itself emulated (`T2_TEST_EMULATED=1`, set by
 CI's QEMU step) for them to be skipped.
+
+- Signals, added as step 4b: a child with a `SIGTERM` handler, killed by its
+  parent, runs the handler and exits with the code it chose; one without dies
+  of the signal. Both on the board.
 
 Not exercised, deliberately: the reset path (`execSync('reboot')` and the
 SAMD21 reset line). Its five `execSync` calls are ordinary ones and the

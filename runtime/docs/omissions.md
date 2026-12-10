@@ -73,12 +73,6 @@ Present, working, and cheaper than Node's.
 
 No decision has been made against these; they are queued.
 
-- **Signal events.** `process.on('SIGINT', …)` registers a listener and nothing
-  ever calls it: there is no `uv_signal` binding yet. Signals still *arrive* —
-  the default action happens, and `child.kill()` and `process.kill()` send
-  them — but a program cannot intercept one, so graceful-shutdown handlers do
-  not run, and `tty.WriteStream` never emits `'resize'`. This is the most
-  likely of the gaps here to matter to real programs.
 - **`process.stdout` and `process.stderr` are not streams.** They have `write`,
   `fd`, `isTTY` and an emitter's shape, which is what most code touches, but
   not `columns`, `cork`, or `pipe` semantics. Scheduled with the `node` alias

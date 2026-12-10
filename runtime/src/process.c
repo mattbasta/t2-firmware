@@ -423,6 +423,152 @@ static JSValue t2_kill(JSContext *ctx, JSValue this_val, int argc, JSValue *argv
     return JS_NewInt32(ctx, uv_kill(pid, signum));
 }
 
+/* --- signals ------------------------------------------------------------------ */
+
+typedef struct {
+    t2_live_t live; /* first */
+    JSContext *ctx;
+    JSValue self;
+    JSValue callback;
+    uv_signal_t handle;
+    int watching;
+} t2_signal_t;
+
+static JSClassID t2_signal_class_id;
+
+static void t2_signal_close_cb(uv_handle_t *handle) {
+    free(handle->data);
+}
+
+/* Drops the self-reference; may run the finalizer, so `w` is dead afterwards. */
+static void t2_signal_release(t2_signal_t *w) {
+    if (!w->watching) {
+        return;
+    }
+
+    w->watching = 0;
+    uv_signal_stop(&w->handle);
+    t2_live_remove(&w->live);
+
+    JSValue self = w->self;
+
+    w->self = JS_UNDEFINED;
+    JS_FreeValue(w->ctx, self);
+}
+
+static void t2_signal_teardown(t2_live_t *live) {
+    t2_signal_release((t2_signal_t *) live);
+}
+
+static void t2_signal_cb(uv_signal_t *handle, int signum) {
+    t2_signal_t *w = handle->data;
+    JSContext *ctx = w->ctx;
+    JSValue callback = JS_DupValue(ctx, w->callback);
+    JSValue arg = JS_NewInt32(ctx, signum);
+    JSValue ret = JS_Call(ctx, callback, JS_UNDEFINED, 1, &arg);
+
+    if (JS_IsException(ret)) {
+        t2_report_exception(ctx, "a signal handler");
+    }
+
+    JS_FreeValue(ctx, ret);
+    JS_FreeValue(ctx, callback);
+}
+
+static void t2_signal_finalizer(JSRuntime *rt, JSValue val) {
+    t2_signal_t *w = JS_GetOpaque(val, t2_signal_class_id);
+
+    if (!w) {
+        return;
+    }
+
+    JS_FreeValueRT(rt, w->callback);
+
+    if (!uv_is_closing((uv_handle_t *) &w->handle)) {
+        uv_close((uv_handle_t *) &w->handle, t2_signal_close_cb);
+    }
+}
+
+static void t2_signal_mark(JSRuntime *rt, JSValue val, JS_MarkFunc *mark_func) {
+    t2_signal_t *w = JS_GetOpaque(val, t2_signal_class_id);
+
+    if (w) {
+        JS_MarkValue(rt, w->callback, mark_func);
+    }
+}
+
+static JSClassDef t2_signal_class = {
+    "T2Signal",
+    .finalizer = t2_signal_finalizer,
+    .gc_mark = t2_signal_mark,
+};
+
+/* signalWatch(signum, callback) -> watcher
+ *
+ * Replaces the signal's default action with a call into JS for as long as the
+ * watcher lives. Unref'd, as Node's are: wanting to hear about SIGINT is not a
+ * reason for a program to stay alive. Throws for a signal that cannot be caught
+ * (SIGKILL, SIGSTOP), which is libuv's EINVAL. */
+static JSValue t2_signal_watch(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    int32_t signum;
+
+    if (JS_ToInt32(ctx, &signum, argv[0])) {
+        return JS_EXCEPTION;
+    }
+
+    JSValue obj = JS_NewObjectClass(ctx, t2_signal_class_id);
+    t2_signal_t *w = calloc(1, sizeof(*w));
+
+    if (JS_IsException(obj) || !w) {
+        free(w);
+        JS_FreeValue(ctx, obj);
+
+        return JS_ThrowOutOfMemory(ctx);
+    }
+
+    w->ctx = ctx;
+    w->self = JS_UNDEFINED;
+    w->callback = JS_DupValue(ctx, argv[1]);
+    w->live.teardown = t2_signal_teardown;
+
+    uv_signal_init(TJS_GetLoop(TJS_GetRuntime(ctx)), &w->handle);
+    w->handle.data = w;
+    JS_SetOpaque(obj, w);
+
+    int r = uv_signal_start(&w->handle, t2_signal_cb, signum);
+
+    if (r != 0) {
+        JS_FreeValue(ctx, obj); /* the finalizer closes the handle */
+
+        return t2_throw_uv(ctx, r, "uv_signal_start", NULL);
+    }
+
+    uv_unref((uv_handle_t *) &w->handle);
+
+    w->watching = 1;
+    w->self = JS_DupValue(ctx, obj);
+    t2_live_add(&w->live);
+
+    return obj;
+}
+
+/* watcher.stop() — the signal goes back to its default action. */
+static JSValue t2_signal_stop(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    t2_signal_t *w = JS_GetOpaque2(ctx, this_val, t2_signal_class_id);
+
+    if (!w) {
+        return JS_EXCEPTION;
+    }
+
+    t2_signal_release(w);
+
+    return JS_UNDEFINED;
+}
+
+static const JSCFunctionListEntry t2_signal_proto[] = {
+    JS_CFUNC_DEF("stop", 0, t2_signal_stop),
+};
+
 /* ids() -> { uid, gid, euid, egid }, for process.getuid() and friends. */
 static JSValue t2_ids(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     JSValue obj = JS_NewObject(ctx);
@@ -745,12 +891,21 @@ void t2_register_process(JSContext *ctx, JSValue natives) {
     JS_SetPropertyFunctionList(ctx, proto, t2_proc_proto, T2_COUNTOF(t2_proc_proto));
     JS_SetClassProto(ctx, t2_proc_class_id, proto);
 
+    JS_NewClassID(rt, &t2_signal_class_id);
+    JS_NewClass(rt, t2_signal_class_id, &t2_signal_class);
+
+    JSValue signal_proto = JS_NewObject(ctx);
+
+    JS_SetPropertyFunctionList(ctx, signal_proto, t2_signal_proto, T2_COUNTOF(t2_signal_proto));
+    JS_SetClassProto(ctx, t2_signal_class_id, signal_proto);
+
     JSValue process = JS_NewObjectProto(ctx, JS_NULL);
 
     JS_SetPropertyStr(ctx, process, "spawn", JS_NewCFunction(ctx, t2_proc_spawn, "spawn", 2));
     JS_SetPropertyStr(ctx, process, "spawnSync", JS_NewCFunction(ctx, t2_proc_spawn_sync, "spawnSync", 1));
     JS_SetPropertyStr(ctx, process, "kill", JS_NewCFunction(ctx, t2_kill, "kill", 2));
     JS_SetPropertyStr(ctx, process, "ids", JS_NewCFunction(ctx, t2_ids, "ids", 0));
+    JS_SetPropertyStr(ctx, process, "signalWatch", JS_NewCFunction(ctx, t2_signal_watch, "signalWatch", 2));
 
     JS_SetPropertyStr(ctx, natives, "process", process);
 }
