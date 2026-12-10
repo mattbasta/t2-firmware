@@ -86,5 +86,25 @@ try {
     eq(err.code, 'MODULE_NOT_FOUND', 'missing relative module');
 }
 
+// --- files in node_modules, and the global folders ---------------------------
+//
+// A module can be a bare file, node_modules/foo.js, with no package directory.
+// And after the node_modules walk Node searches its global folders: $NODE_PATH,
+// two in $HOME, and $PREFIX/lib/node — which is where the Tessel's own library
+// is installed, so require('tessel') on the board is this code path.
+eq(require('plainfile'), 'a plain file in node_modules', 'a bare file in node_modules resolves');
+
+const { execFileSync } = require('child_process');
+const withGlobals = code => execFileSync(process.execPath, ['-p', code], {
+    env: { ...process.env, NODE_PATH: `/nonexistent:${__dirname}/global` },
+    encoding: 'utf8'
+}).trim();
+
+eq(withGlobals("require('gfile')"), 'global file', 'NODE_PATH resolves a file');
+eq(withGlobals("require('gpkg')"), 'global package', 'NODE_PATH resolves a package directory');
+eq(withGlobals("require('module').globalPaths.includes(process.env.NODE_PATH.split(':')[1])"), 'true',
+    'Module.globalPaths lists NODE_PATH');
+eq(require('module').globalPaths.some(p => p.endsWith('/lib/node')), true, 'and $PREFIX/lib/node');
+
 console.log(fail === 0 ? 'LOADER: all pass' : `LOADER: ${fail} FAILURES`);
 process.exitCode = fail === 0 ? 0 : 1;

@@ -43,7 +43,6 @@ test-child-process-internal.js { Error: child_process.fork is not implemented by
 test-child-process-ipc-next-tick.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
 test-child-process-ipc.js { AssertionError: function should not have been called at    at call (native)
 test-child-process-net-reuseport.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
-test-child-process-no-deprecation.js { AssertionError: function should not have been called at    at call (native)
 test-child-process-recv-handle.js { Error: child_process 'ipc' stdio is not implemented by this runtime: there is no IPC channel in this runtime; fork() is omitted for the same reason. See runtime/docs/omissions.md.
 test-child-process-reject-null-bytes.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
 test-child-process-send-after-close.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
@@ -69,6 +68,17 @@ test-child-process-stdout-ipc.js { Error: child_process 'ipc' stdio is not imple
 test-child-process-uid-gid.js TypeError: not a function
 test-child-process-validate-stdio.js { Error: Cannot find module 'internal/child_process'
 test-child-process-windows-hide.js { Error: Cannot find module 'node:test'
+test-console-count.js Symbol(test): 1
+test-console-diagnostics-channels.js Error: Cannot find module 'diagnostics_channel'
+test-console-formatTime.js Error: Cannot find module 'internal/util/debuglog'
+test-console-group.js This is the outer level
+test-console-instance.js 
+test-console-issue-43095.js { proxy: [Getter/Setter], revoke: [Function (anonymous)] }
+test-console-log-stdio-broken-dest.js Error: kaboom
+test-console-no-swallow-stack-overflow.js AssertionError: Missing expected exception.
+test-console-table.js AssertionError: Missing expected exception.
+test-console-tty-colors-per-stream.js AssertionError: 'Hello 42\n' strictEqual 'Hello [33m42[39m\n'
+test-console-tty-colors.js AssertionError: Missing expected exception.
 test-fs-access.js TypeError: not a function
 test-fs-append-file-flush.js { Error: Cannot find module 'node:test'
 test-fs-append-file-sync.js { TypeError: The "buffer" argument must be of type Buffer, TypedArray, or DataView. Received boolean
@@ -349,3 +359,83 @@ test-os-constants-signals.js { Error: Cannot find module 'node:test'
 test-os-fast.js { Error: Cannot find module 'internal/test/binding'
 test-os-process-priority.js { TypeError: The "pid" argument must be of type number. Received null
 test-os-userinfo-handles-getter-errors.js { AssertionError: userInfo crashes
+test-process-abort.js Error: Cannot find module 'worker_threads'
+test-process-available-memory.js TypeError: not a function
+test-process-beforeexit-throw-exit.js Error: Cannot find module 'worker_threads'
+test-process-beforeexit.js Mismatched tryImmediate function calls. Expected exactly 1, actual 0.
+test-process-binding-internalbinding-allowlist.js TypeError: not a function
+test-process-binding-util.js TypeError: not a function
+test-process-binding.js Error: Cannot find module 'internal/test/binding'
+test-process-chdir-errormessage.js Error: Cannot find module 'worker_threads'
+test-process-chdir.js Error: Cannot find module 'worker_threads'
+test-process-constants-noatime.js AssertionError: false == true
+test-process-constrained-memory.js TypeError: not a function
+test-process-cpuUsage.js AssertionError: Missing expected exception.
+test-process-default.js ReferenceError: could not load 'node:process'
+test-process-dlopen-error-message-crash.js AssertionError: 'TypeError' strictEqual 'Error'
+test-process-emitwarning.js AssertionError: Missing expected exception.
+test-process-env-allowed-flags.js TypeError: cannot read property 'inspector' of undefined
+test-process-env-deprecation.js Expected a process warning; this runtime does not implement process.emitWarning.
+test-process-env-ignore-getter-setter.js AssertionError: Missing expected exception.
+test-process-env-tz.js Error: Cannot find module 'worker_threads'
+test-process-env.js DataCloneError: unsupported object class
+test-process-euid-egid.js Error: Cannot find module 'worker_threads'
+test-process-exception-capture-errors.js TypeError: not a function
+test-process-exception-capture-should-abort-on-uncaught-setflagsfromstring.js Error: Cannot find module 'v8'
+test-process-exception-capture-should-abort-on-uncaught.js TypeError: not a function
+test-process-exception-capture.js TypeError: not a function
+test-process-exec-argv.js Error: Cannot find module 'worker_threads'
+test-process-execve-no-args.js Error: Cannot find module 'worker_threads'
+test-process-execve-on-exit.js Error: Cannot find module 'worker_threads'
+test-process-execve-permission-fail.js Error: Cannot find module 'worker_threads'
+test-process-execve-permission-granted.js Error: Cannot find module 'worker_threads'
+test-process-execve-socket.js Error: Cannot find module 'worker_threads'
+test-process-execve-throws.js Error: Cannot find module 'worker_threads'
+test-process-execve-validation.js Error: Cannot find module 'worker_threads'
+test-process-execve-worker-threads.js Error: Cannot find module 'worker_threads'
+test-process-execve.js Error: Cannot find module 'worker_threads'
+test-process-exit-after-fetch-throw.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-process-exit-code-validation.js AssertionError: Missing expected exception.
+test-process-exit-code.js AssertionError: wrong exit for 10-exitWithUndefinedFatalException
+test-process-exit-from-before-exit.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
+test-process-exit-handler.js Error: Cannot find module 'worker_threads'
+test-process-external-stdio-close-spawn.js Error: child_process 'ipc' stdio is not implemented by this runtime: there is no IPC channel in this runtime; fork() is omitted for the same reason. See runtime/docs/omissions.md.
+test-process-external-stdio-close.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
+test-process-features.js TypeError: Cannot convert undefined or null to object
+test-process-getactivehandles.js TypeError: not a function
+test-process-getactiverequests.js TypeError: not a function
+test-process-getactiveresources-track-active-handles.js TypeError: not a function
+test-process-getactiveresources-track-active-requests.js TypeError: not a function
+test-process-getactiveresources-track-interval-lifetime.js TypeError: not a function
+test-process-getactiveresources-track-multiple-timers.js TypeError: not a function
+test-process-getactiveresources-track-timer-lifetime.js TypeError: not a function
+test-process-getactiveresources.js TypeError: not a function
+test-process-hrtime-bigint.js Error: Cannot find module 'internal/test/binding'
+test-process-hrtime.js Error: Cannot find module 'internal/test/binding'
+test-process-initgroups.js Error: Cannot find module 'worker_threads'
+test-process-kill-pid.js TypeError: The "pid" argument must be of type number
+test-process-load-env-file.js Error: Cannot find module '../../test/common/fixtures'
+test-process-raw-debug.js AssertionError: '' strictEqual 'I can still debug!\n'
+test-process-redirect-warnings-env.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
+test-process-redirect-warnings.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
+test-process-ref-unref.js Error: Cannot find module 'node:test'
+test-process-release.js AssertionError: undefined strictEqual 'Carbon'
+test-process-setgroups.js Error: Cannot find module 'worker_threads'
+test-process-setsourcemapsenabled.js TypeError: not a function
+test-process-threadCpuUsage-main-thread.js TypeError: not a function
+test-process-timeout-blocked.js AssertionError: node: bad option: --process-timeout=16000ms
+test-process-timeout-options.js Error: Cannot find module 'worker_threads'
+test-process-timeout.js AssertionError: node: bad option: --process-timeout=16000ms
+test-process-title-cli.js AssertionError: 'node' strictEqual 'foo'
+test-process-uid-gid.js Error: Cannot find module 'worker_threads'
+test-process-umask-mask.js Error: Cannot find module 'worker_threads'
+test-process-umask.js Error: Cannot find module 'worker_threads'
+test-process-uncaught-exception-monitor.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
+test-process-versions.js Error: Cannot find module '../../deps/acorn/acorn/package.json'
+test-signal-args.js Error: Cannot find module 'worker_threads'
+test-signal-handler.js Error: Cannot find module 'worker_threads'
+test-signal-safety.js Error: Cannot find module 'internal/test/binding'
+test-stdio-pipe-access.js Error: Cannot find module 'worker_threads'
+test-stdio-pipe-redirect.js Error: Cannot find module 'worker_threads'
+test-stdout-close-unref.js Error: EINVAL: invalid argument, read
+test-stdout-pipeline-destroy.js 1

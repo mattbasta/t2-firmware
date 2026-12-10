@@ -19,6 +19,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <uv.h>
 
@@ -45,9 +46,12 @@ JSValue t2_new_uv_error(JSContext *ctx, int r, const char *syscall, const char *
 
     JSValue err = JS_NewError(ctx);
 
-    JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, message));
-    JS_SetPropertyStr(ctx, err, "code", JS_NewString(ctx, uv_err_name(r)));
+    /* An error's message is not enumerable — Object.keys(err) and a printed
+     * error list errno, code, syscall and path, in that order, as Node's do. */
+    JS_DefinePropertyValueStr(ctx, err, "message", JS_NewString(ctx, message),
+                              JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
     JS_SetPropertyStr(ctx, err, "errno", JS_NewInt32(ctx, r));
+    JS_SetPropertyStr(ctx, err, "code", JS_NewString(ctx, uv_err_name(r)));
     JS_SetPropertyStr(ctx, err, "syscall", JS_NewString(ctx, syscall));
 
     if (path) {
@@ -379,6 +383,32 @@ static JSValue t2_write_sync(JSContext *ctx, JSValue this_val, int argc, JSValue
     return JS_NewInt64(ctx, (int64_t) off);
 }
 
+/* ttySize(fd) -> [columns, rows] | null
+ *
+ * For process.stdout.columns. Asked of the descriptor directly rather than
+ * through a uv_tty_t: opening a handle on stdout changes the terminal's mode
+ * for everything else that shares it. */
+static JSValue t2_tty_size(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    int32_t fd;
+
+    if (JS_ToInt32(ctx, &fd, argv[0])) {
+        return JS_EXCEPTION;
+    }
+
+    struct winsize ws;
+
+    if (ioctl(fd, TIOCGWINSZ, &ws) != 0) {
+        return JS_NULL;
+    }
+
+    JSValue arr = JS_NewArray(ctx);
+
+    JS_SetPropertyUint32(ctx, arr, 0, JS_NewInt32(ctx, ws.ws_col));
+    JS_SetPropertyUint32(ctx, arr, 1, JS_NewInt32(ctx, ws.ws_row));
+
+    return arr;
+}
+
 /* isTTY(fd) -> boolean, for process.stdout.isTTY. */
 static JSValue t2_is_tty(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd;
@@ -516,6 +546,7 @@ void t2_register_natives(JSContext *ctx) {
     JS_SetPropertyStr(ctx, natives, "realpathSync", JS_NewCFunction(ctx, t2_realpath_sync, "realpathSync", 1));
     JS_SetPropertyStr(ctx, natives, "writeSync", JS_NewCFunction(ctx, t2_write_sync, "writeSync", 2));
     JS_SetPropertyStr(ctx, natives, "isTTY", JS_NewCFunction(ctx, t2_is_tty, "isTTY", 1));
+    JS_SetPropertyStr(ctx, natives, "ttySize", JS_NewCFunction(ctx, t2_tty_size, "ttySize", 1));
     JS_SetPropertyStr(ctx, natives, "runMicrotasks", JS_NewCFunction(ctx, t2_run_microtasks, "runMicrotasks", 0));
     JS_SetPropertyStr(ctx, natives, "coreModuleNames", JS_NewCFunction(ctx, t2_core_module_names, "coreModuleNames", 0));
     JS_SetPropertyStr(ctx, natives, "loadCoreModule", JS_NewCFunction(ctx, t2_load_core_module, "loadCoreModule", 1));

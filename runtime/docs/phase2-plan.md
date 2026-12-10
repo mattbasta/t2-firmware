@@ -20,20 +20,43 @@ being the thing the board actually runs.
 
 ## 0. Status
 
-**Steps 1 through 4 are done, and blinky runs on the board.** Every module the
-phase names is in — `fs`, `net`, `child_process`, `os`, `tty`, `dns.lookup` —
-along with `constants`, real timers, and the argument validation and lifecycle
-fixes that running Node's own test suite forced (§6b). What remains is step 5
-(the `node` alias and firmware packaging) and the gate.
+**Steps 1 through 5 are done: the runtime is `/usr/bin/node` on the board.**
+Every module the phase names is in — `fs`, `net`, `child_process`, `os`, `tty`,
+`dns.lookup` — along with `constants`, real timers, `console`, and the argument
+validation and lifecycle fixes that running Node's own test suite forced (§6b).
+What remains is the gate.
 
 | | Eager | Lazy |
 |---|---|---|
-| Kernel | 40,046 B | — |
-| Core modules (fifteen) | — | ~169 KB |
+| Kernel | 46,146 B | — |
+| Core modules (sixteen) | — | ~174 KB |
 
 Eleven suites pass on x86-64, on mipsel under QEMU, and — for the nine that
 need no fixture tree — **on the Tessel itself**. The cross-built binary is
-6,459,488 bytes against the 8,893,391-byte Node 4 binary it replaces.
+6,471,776 bytes against the 8,893,391-byte Node 4 binary it replaces.
+
+### Step 5 on the board, 2026-12-09
+
+Installed as `/usr/bin/node` through the overlay, so the stock Node 4.2.1 is
+still underneath in `/rom` and a factory reset brings it back.
+
+- `require('tessel')` resolves to the stock `/usr/lib/node/tessel.js` with
+  nothing set in the environment — Node's `$PREFIX/lib/node` global folder,
+  which the loader did not search before this step.
+- What `t2 run` does on the device: a script in `/tmp/remote-script` with a
+  dependency in its own `node_modules`, started with `node` and arguments.
+  Loads the library, blinks, exits 0.
+- What `t2 push` does: `/app/start` under procd. Runs at 5.3 MB RSS; stopping
+  the service delivers `SIGTERM`, the program's handler turns the LED off and
+  exits. **Survives a reboot** — the board came back with the app running on
+  this runtime, started by `S99tessel-app`.
+- Startup, mean of ten: 195 ms for an empty program; the first `console.log`
+  adds 8 ms, the first `process.stdout.write` 23 ms (it loads `node:stream`),
+  and `require('tessel')` brings it to 341 ms.
+
+Not yet done on the board: flashing an image built with the package in
+`runtime/openwrt/`. A sysupgrade replaces the overlay, and with it the SSH key
+and Wi-Fi configuration that are currently the only working way in.
 
 ### On the board, 2026-12-09
 
@@ -330,8 +353,8 @@ From the Phase 1 list ([phase1-plan.md §5a](phase1-plan.md)):
 
 | Deviation | Closed by |
 |---|---|
-| `process.stdout`/`stderr` are not Writable streams | Step 5, now that `stream` exists |
-| `process` is not an `instanceof EventEmitter` | Step 5 — the bootstrap re-bases it once the loader is up |
+| `process.stdout`/`stderr` are not Writable streams | **Done** in step 5. Built on first use; until then `console.log` writes to the descriptor directly, so a blinky does not pay for `node:stream`. |
+| `process` is not an `instanceof EventEmitter` | **Done** in step 5 — the bootstrap re-bases it once the loader is up. |
 | `process.memoryUsage()` returns zeros | A native over `uv_resident_set_memory()` |
 | `setImmediate` is `setTimeout(fn, 0)` | **Done** — a `uv_check` handle, with Node's `Timeout` and `Immediate` objects on first-party timer handles (`runtime/src/timers.c`). Pulled forward when Node's own tests showed `setTimeout(...).unref()` threw. |
 
@@ -359,12 +382,29 @@ worth listing because none came from reading a spec:
   socket, `unref()` before a handle exists, and others.
 - **Core subpath modules** (`fs/promises`, `timers/promises`, …) did not exist.
 
+Step 5 pointed the same suite at `process` and `console`, and it did it again:
+
+- **`process.uptime()` was the machine's uptime**, not the process's. On the
+  board, a program that had just started reported 51 days.
+- **`console.log(buffer)` printed `{ '0': 104, '1': 105 }`.** The global
+  console was the engine's, formatting values its own way and writing past
+  `process.stdout`. It is now `node:console`, over `util.format`.
+- **A printed error had no message** — this engine's `stack` is frames only,
+  and `util.inspect` printed it bare. The old console had been hiding that.
+- **`process.env.X = undefined` threw**, and `process.env.hasOwnProperty` was
+  not a function.
+- **An `'exit'` listener could not change the exit code**, and there was no
+  `process.reallyExit` for `signal-exit` to wrap.
+- **`process.emitWarning` printed and did nothing else** — no `'warning'`
+  event, no `noDeprecation`.
+- **A script piped to standard input** printed the usage text.
+
 `expected-failures.txt` holds what still fails, as a ratchet: the run fails on
-an unexpected result in either direction. As of step 4, 199 of 561 pass (the eight `os` tests that do not need Node's
-internals among them): fs and net 147 of
-440 (eleven more than before `child_process` existed, since their tests spawn),
-child_process 44 of 114 with 37 of the rest being the `fork`/IPC omission, and
-no timeouts anywhere.
+an unexpected result in either direction. As of step 5 the default groups are
+`fs net child-process os process console stdout stdio signal`, and 240 of 698
+pass with no timeouts. Of the 437 that do not, the largest single causes are
+Node's own internals (`internal/test/binding`, `worker_threads`, `node:test`)
+and the `fork`/IPC omission.
 
 ## 7. Budget and risks
 

@@ -9,8 +9,8 @@
 import nodePath from 'tjs:path';
 
 import { Buffer, SlowBuffer, kMaxLength } from './buffer.js';
-import { Module, coreModuleNames, defineCore, defineCoreAlias, defineLazyCore, definePending, makeRequire, runMain, setNative } from './module.js';
-import { createProcess, drainTicks, handleUncaught } from './process.js';
+import { Module, coreModuleNames, defineCore, defineCoreAlias, defineLazyCore, definePending, globalPaths, makeRequire, runMain, setNative } from './module.js';
+import { createProcess, drainTicks, handleUncaught, rebaseProcess } from './process.js';
 import { installTimers } from './timers.js';
 
 const native = globalThis.__t2native;
@@ -27,6 +27,8 @@ const VERSION = '0.1.0-dev';
 const HELP = `Usage: node [options] [script.js] [arguments]
 
 Options:
+  -                     read the script from standard input (the default
+                        when none is named and input is not a terminal)
   -e, --eval SCRIPT     evaluate SCRIPT
   -p, --print SCRIPT    evaluate SCRIPT and print the result
   -v, --version         print version information
@@ -41,7 +43,6 @@ function registerCoreModules() {
     defineCore('buffer', { Buffer, SlowBuffer, kMaxLength, constants: { MAX_LENGTH: kMaxLength } });
     defineCore('module', Module);
     defineCore('process', process);
-    defineCore('console', console);
     defineCore('timers', nodeTimers);
 
     // Everything under runtime/js/node/ is available by name, but stays as
@@ -170,6 +171,143 @@ function installProcess(argv) {
     return process;
 }
 
+// Core modules, for the bootstrap's own use.
+function internalRequire(name) {
+    internalRequire.from ??= makeRequire(new Module('[internal]', null));
+
+    return internalRequire.from(name);
+}
+
+// process.stdout and process.stderr as real Writable streams — built on first
+// use, because node:stream is the largest module in the standard library and
+// measured on the board it costs 26 ms and about 300 kB. A blinky that never
+// mentions process.stdout does not pay: until something asks for the stream,
+// console.log writes to the descriptor directly (see stdio() below).
+//
+// Writes are synchronous for every kind of destination, which is Node's
+// behavior on Linux and the reason output is not lost when a program exits
+// right after writing.
+const STDIO_FDS = { stdout: 1, stderr: 2 };
+const stdioGetters = {};
+const stdioStreams = {};
+
+// What the global console writes to, asked each time it writes. Once
+// process.stdout exists — because a program asked for it, or replaced it — the
+// answer is whatever is there now, so wrapping process.stdout.write captures
+// console.log as it does in Node. Before that there is nothing to wrap, and the
+// answer is a bare writer on the descriptor.
+function stdio(name) {
+    const fd = STDIO_FDS[name];
+    const direct = {
+        get isTTY() {
+            return native.isTTY(fd);
+        },
+
+        write(text) {
+            native.writeSync(fd, text);
+        }
+    };
+
+    return () => {
+        const untouched = stdioStreams[name] === undefined &&
+            Object.getOwnPropertyDescriptor(process, name)?.get === stdioGetters[name];
+
+        return untouched ? direct : process[name];
+    };
+}
+
+// The global console is node:console, loaded the first time it is used.
+function defineConsole() {
+    const define = value => Object.defineProperty(globalThis, 'console', {
+        value, writable: true, configurable: true, enumerable: false
+    });
+
+    Object.defineProperty(globalThis, 'console', {
+        configurable: true,
+        enumerable: false,
+        get() {
+            const value = internalRequire('console');
+
+            define(value);
+
+            return value;
+        },
+        set: define
+    });
+}
+
+function defineStdout(name, fd) {
+    let stream;
+
+    Object.defineProperty(process, name, {
+        configurable: true,
+        enumerable: true,
+        get: stdioGetters[name] = () => {
+            if (stream) {
+                return stream;
+            }
+
+            const { Writable } = internalRequire('stream');
+
+            stream = new Writable({
+                decodeStrings: false,
+                write(chunk, encoding, callback) {
+                    try {
+                        native.writeSync(fd, typeof chunk === 'string' && encoding !== 'utf8' && encoding !== 'utf-8' &&
+                            Buffer.isEncoding(encoding) ? Buffer.from(chunk, encoding) : chunk);
+                        callback();
+                    } catch (err) {
+                        callback(err);
+                    }
+                }
+            });
+
+            stream.fd = fd;
+            stream._isStdio = true;
+            stream.isTTY = native.isTTY(fd);
+
+            // The process's own output cannot be closed out from under it.
+            stream.destroy = () => stream;
+            stream.destroySoon = stream.destroy;
+            stream._destroy = (err, callback) => callback(err);
+
+            if (stream.isTTY) {
+                const tty = internalRequire('tty');
+                const refresh = () => {
+                    const size = native.ttySize(fd);
+
+                    if (size && (size[0] !== stream.columns || size[1] !== stream.rows)) {
+                        [stream.columns, stream.rows] = size;
+
+                        return true;
+                    }
+
+                    return false;
+                };
+
+                refresh();
+                stream.getWindowSize = () => [stream.columns, stream.rows];
+
+                // The terminal conveniences are tty.WriteStream's, borrowed:
+                // they only ever call this.write.
+                for (const method of ['getColorDepth', 'hasColors', 'cursorTo', 'moveCursor', 'clearLine', 'clearScreenDown']) {
+                    stream[method] = tty.WriteStream.prototype[method];
+                }
+
+                process.on('SIGWINCH', () => {
+                    if (refresh()) {
+                        stream.emit('resize');
+                    }
+                });
+            }
+
+            stdioStreams[name] = stream;
+
+            return stream;
+        }
+    });
+}
+
 // process.stdin, built the first time something asks for it: most programs on
 // this board never do, and it needs node:net or node:fs to exist.
 //
@@ -187,8 +325,6 @@ function defineStdin() {
                 return stdin;
             }
 
-            const internal = new Module('[internal]', null);
-            const internalRequire = makeRequire(internal);
             const kind = native.net.guess(0);
 
             if (kind === 'pipe' || kind === 'tcp') {
@@ -219,9 +355,9 @@ function defineStdin() {
 // on the global rather than through the CommonJS wrapper on purpose: a wrapper
 // function's body has no completion value, and the completion value is the
 // entire point of -p.
-function evalWithRequire(code) {
+function evalWithRequire(code, name = '[eval]') {
     const dir = process.cwd();
-    const filename = nodePath.join(dir, '[eval]');
+    const filename = nodePath.join(dir, name);
     const module = new Module(filename, null);
 
     module.filename = filename;
@@ -233,7 +369,7 @@ function evalWithRequire(code) {
     globalThis.__filename = filename;
     globalThis.__dirname = dir;
 
-    return native.evalScript(code, '[eval]');
+    return native.evalScript(code, name);
 }
 
 function main() {
@@ -258,15 +394,35 @@ function main() {
         constants: native.constants,
         handleUncaught,
         omitted,
+        stdio,
         cwd: () => process.cwd()
     });
     registerCoreModules();
-    defineStdin();
 
-    if (args.length === 0) {
-        // The REPL is Phase 4; until then, no arguments is a usage error.
-        console.error(HELP);
-        process.exit(1);
+    // From here there is a loader, so process can stop being the bootstrap's
+    // stand-in. Measured on the board: 3 ms and 76 kB, paid by every program —
+    // cheap for `process.setMaxListeners` and friends actually existing.
+    rebaseProcess(internalRequire('events'), native);
+    Module.globalPaths = globalPaths();
+
+    defineStdin();
+    defineStdout('stdout', 1);
+    defineStdout('stderr', 2);
+    defineConsole();
+
+    if (args.length === 0 || args[0] === '-') {
+        // `echo script | node`, and `node - args`: the program is on standard
+        // input. On a terminal Node would start the REPL; that is Phase 4, and
+        // until then it is a usage error.
+        if (args.length === 0 && native.isTTY(0)) {
+            console.error(HELP);
+            process.exit(1);
+
+            return;
+        }
+
+        process.argv = [process.execPath, ...args];
+        evalWithRequire(internalRequire('fs').readFileSync(0, 'utf8'), '[stdin]');
 
         return;
     }
@@ -276,7 +432,9 @@ function main() {
     switch (arg) {
         case '-v':
         case '--version':
-            console.log(`v${VERSION} (quickjs-ng via txiki ${tjs.version})`);
+            // Exactly process.version and nothing else: scripts parse this line.
+            // What it is built from is in process.versions.
+            console.log(process.version);
 
             return;
 

@@ -88,7 +88,7 @@ function inspect(value, options = {}) {
         }
 
         if (val instanceof Error) {
-            return val.stack || `${val.name}: ${val.message}`;
+            return formatError(val, remaining, seen);
         }
 
         if (typeof val[kCustomInspect] === 'function') {
@@ -105,6 +105,41 @@ function inspect(value, options = {}) {
             return formatObject(val, remaining, seen);
         } finally {
             seen.delete(val);
+        }
+    }
+
+    // An error prints as its message, its stack, and then whatever else was
+    // put on it — code, errno, syscall, path — which is usually the part that
+    // says what went wrong.
+    function formatError(err, remaining, seen) {
+        const name = err.name === undefined ? 'Error' : String(err.name);
+        const message = err.message === undefined ? '' : String(err.message);
+        const header = message ? `${name}: ${message}` : name;
+        const stack = typeof err.stack === 'string' ? err.stack.trimEnd() : '';
+
+        // V8 writes "Name: message" above the frames. This engine's stack is
+        // the frames alone, so the line has to be supplied.
+        let text = header;
+
+        if (stack) {
+            text = /^\s+at /.test(stack) ? `${header}\n${stack}` : stack;
+        }
+
+        const keys = Object.keys(err);
+
+        if (keys.length === 0 || remaining < 0) {
+            return text;
+        }
+
+        seen.add(err);
+
+        try {
+            const props = keys.map(key =>
+                `  ${IDENTIFIER.test(key) ? key : quoteString(key)}: ${format(err[key], remaining - 1, seen)}`);
+
+            return `${text} {\n${props.join(',\n')}\n}`;
+        } finally {
+            seen.delete(err);
         }
     }
 
@@ -362,7 +397,7 @@ function deprecate(fn, message, code) {
             warned = true;
 
             if (typeof process !== 'undefined' && process.emitWarning) {
-                process.emitWarning(code ? `[${code}] ${message}` : message);
+                process.emitWarning(message, 'DeprecationWarning', code);
             } else {
                 console.error(message);
             }

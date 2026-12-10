@@ -48,14 +48,21 @@ to make that specific stub absent again, not to change the policy.
 | `fs.lchmod`, `fs.lchmodSync` | Linux has no `lchmod(2)`; Node throws here on this platform too. |
 | `fs.watch`, `fs.watchFile`, `fs.unwatchFile`, `fs.promises.watch` | txiki has a watcher to build on, but `FSWatcher` semantics — rename versus change, the `recursive` option, coalescing — are notoriously platform-specific, and the consumers (nodemon, chokidar and friends) run on a development machine, not on the board. A half-built watcher would be worse than none. |
 
-Two smaller gaps, found by Node's `child_process` tests and left open because
-nothing on the board depends on them:
+One smaller gap, found by Node's `child_process` tests and left open because
+nothing on the board depends on it:
 
 - **Error strings lack the code.** Node prints `TypeError [ERR_INVALID_ARG_TYPE]:
   …`; ours print `TypeError: …`. `err.code` is set either way, which is what
   programs branch on; only code that matches on the *string* notices.
-- **`process.emitWarning` only prints.** There is no `'warning'` event and no
-  `--no-deprecation`.
+
+And two things that are command-line rather than API:
+
+- **No REPL.** `node` with no script, on a terminal, prints usage. With a
+  script on standard input (`echo '…' | node`, or `node -`) it runs it.
+- **Almost no flags.** `-e`, `-p`, `-v`, `-h` and `-`. Node's own flags
+  (`--no-deprecation`, `--require`, `--inspect` and the rest) are rejected as
+  bad options rather than silently ignored; the first two have in-program
+  equivalents (`process.noDeprecation`, a `require` at the top).
 
 ## Simplifications
 
@@ -68,15 +75,20 @@ Present, working, and cheaper than Node's.
 | `fs.cp` / `fs.cpSync` | First-party and deliberately small. The common "copy this one file" call and recursive directory copies work, including symlinks and `preserveTimestamps`; the more exotic option interactions are not exhaustively matched. Written rather than vendored because pulling an npm package into the firmware image is a dependency-policy event for something this size. |
 | `fs.WriteStream._writev` | Concatenates the corked batch and issues one write, rather than a true vectored write. Same syscall count, one extra copy. |
 | `Buffer.allocUnsafe` | Allocates fresh zeroed memory instead of slicing a shared pool. Deliberate on a 64 MB board; not planned to close. |
+| `console.table` | Prints the value the way `console.log` would, not as a drawn table. It arrived in Node 10, after the era this runtime targets. |
+| `console` colors | None. Node colors `console.log` output on a terminal; this never does. `Console`'s `colorMode` and `inspectOptions` are accepted and ignored. |
+| `process.stdout`, `process.stderr` | Real `Writable` streams, and every write is synchronous whatever the destination — a file, a terminal or a pipe. That is Node's behavior on Linux and it is why output written just before `process.exit()` is not lost. They are not `tty.WriteStream` or `net.Socket` instances underneath: on a terminal they carry `columns`, `rows`, `getWindowSize`, the cursor methods and `'resize'`, but `instanceof tty.WriteStream` is false. |
 
 ## Not yet built — revisit
 
 No decision has been made against these; they are queued.
 
-- **`process.stdout` and `process.stderr` are not streams.** They have `write`,
-  `fd`, `isTTY` and an emitter's shape, which is what most code touches, but
-  not `columns`, `cork`, or `pipe` semantics. Scheduled with the `node` alias
-  in step 5 of [phase2-plan.md](phase2-plan.md).
+- **`process` odds and ends.** `process.title` can be read and assigned but
+  does not rename the process; `process.umask()` answers 0 and sets nothing;
+  `process.release` has a name and no `lts`. Node's introspection surface —
+  `getActiveResourcesInfo`, `resourceUsage`, `report`, `constrainedMemory`,
+  `setUncaughtExceptionCaptureCallback` — is absent. `cpuUsage`, `memoryUsage`,
+  `uptime`, `hrtime`, `emitWarning` and the `'warning'` event are real.
 - **`fs.glob`/`globSync`** (Node 22+). Era code uses the npm `glob` package,
   which runs on this runtime today — it is in the test corpus. Building Node's
   own would duplicate that for nobody.

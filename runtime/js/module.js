@@ -337,17 +337,58 @@ function splitBareSpecifier(request) {
     return { name: request.slice(0, slash), subpath: request.slice(slash + 1) };
 }
 
+// Node's global folders, searched after the node_modules walk: $NODE_PATH, the
+// two in the home directory, and $PREFIX/lib/node. The last is where the
+// Tessel's own library lives — /usr/lib/node/tessel.js — so `require('tessel')`
+// on the board depends on it.
+function globalPaths() {
+    const env = globalThis.process?.env ?? {};
+    const paths = [];
+
+    for (const entry of (env.NODE_PATH ?? '').split(':')) {
+        if (entry) {
+            paths.push(entry);
+        }
+    }
+
+    if (env.HOME) {
+        paths.push(nodePath.join(env.HOME, '.node_modules'), nodePath.join(env.HOME, '.node_libraries'));
+    }
+
+    const execPath = globalThis.process?.execPath;
+
+    if (execPath) {
+        paths.push(nodePath.join(nodePath.dirname(nodePath.dirname(execPath)), 'lib', 'node'));
+    }
+
+    return paths;
+}
+
 function loadNodeModules(request, from) {
     const { name, subpath } = splitBareSpecifier(request);
 
-    for (const base of nodeModulePaths(from)) {
-        const dir = nodePath.join(base, name);
-
-        if (native.pathKind(dir) !== 'dir') {
+    for (const base of [...nodeModulePaths(from), ...globalPaths()]) {
+        // Most of these do not exist — every ancestor directory is a candidate
+        // — so ask once about the folder before asking about its contents.
+        if (native.pathKind(base) !== 'dir') {
             continue;
         }
 
-        const found = loadAsDirectory(dir, subpath ? `./${subpath}` : '.');
+        const dir = nodePath.join(base, name);
+
+        if (native.pathKind(dir) === 'dir') {
+            const found = loadAsDirectory(dir, subpath ? `./${subpath}` : '.');
+
+            if (found) {
+                return found;
+            }
+
+            continue;
+        }
+
+        // Not a package directory: a plain file, node_modules/foo.js, which is
+        // what the Tessel library is.
+        const found = loadAsFile(nodePath.join(base, request));
 
         if (found) {
             return found;
@@ -557,4 +598,4 @@ export function runMain(scriptPath, beforeLoad) {
     return module;
 }
 
-export { Module, makeRequire, nodeModulePaths };
+export { Module, makeRequire, nodeModulePaths, globalPaths };

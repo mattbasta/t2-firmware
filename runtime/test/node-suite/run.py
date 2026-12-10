@@ -84,8 +84,9 @@ def run_one(node_cmd, test_path, timeout):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("node", help="path to the runtime, or a wrapper command in quotes")
-    ap.add_argument("patterns", nargs="*", default=["fs", "net", "child-process", "os"],
-                    help="test-<pattern>-* groups to run (default: fs net child-process os)")
+    ap.add_argument("patterns", nargs="*", default=["fs", "net", "child-process", "os", "process", "console", "stdout", "stdio", "signal"],
+                    help="test-<pattern>-* groups to run "
+                         "(default: fs net child-process os process console stdout stdio signal)")
     ap.add_argument("--timeout", type=int, default=60)
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--update-expected", action="store_true",

@@ -1,8 +1,9 @@
 // process — Node's global, over txiki's primitives and our natives.
 //
-// In Node, process is an EventEmitter. node:events is step 4 of Phase 1, so this
-// carries a small emitter of its own; when the real one lands, process should
-// extend it and this goes away. Nothing here depends on that swap.
+// In Node, process is an EventEmitter, and here it becomes one: it is built on a
+// small emitter of its own, because it has to exist before the module loader
+// does, and re-based onto node:events by rebaseProcess() as soon as there is a
+// loader to get node:events from — before any user code runs.
 
 const VERSIONS = tjs.engine.versions;
 
@@ -29,33 +30,12 @@ function resolve(value) {
     return typeof value === 'function' ? value() : value;
 }
 
-// What to do when an event's listener count changes. Only process uses it, for
-// signals, and only once the natives exist — so it starts as nothing.
-let listenersChanged = () => {};
-let watchedEvents = () => [];
-
-function makeEmitter(target, notify = false) {
-    const changed = event => {
-        if (notify) {
-            listenersChanged(event);
-        }
-    };
+function makeEmitter(target) {
 
     const listeners = Object.create(null);
 
     function on(event, fn) {
         (listeners[event] ??= []).push(fn);
-
-        // The first listener for a signal is what starts watching for it. If
-        // that fails — SIGKILL cannot be caught — the listener was never
-        // really added, so take it back out before saying so.
-        try {
-            changed(event);
-        } catch (err) {
-            off(event, fn);
-
-            throw err;
-        }
 
         return target;
     }
@@ -70,7 +50,6 @@ function makeEmitter(target, notify = false) {
 
             if (i !== -1) {
                 list.splice(i, 1);
-                changed(event);
             }
         }
 
@@ -125,15 +104,11 @@ function makeEmitter(target, notify = false) {
                 delete listeners[event];
             }
 
-            for (const key of event === undefined ? watchedEvents() : [event]) {
-                changed(key);
-            }
-
             return target;
         }
     });
 
-    return { emit, listenerCount };
+    return { emit, listenerCount, listeners };
 }
 
 // --- process.nextTick -------------------------------------------------------
@@ -183,53 +158,14 @@ function nextTick(fn, ...args) {
     }
 }
 
-// --- stdio ------------------------------------------------------------------
-//
-// Not Writable streams yet — those arrive with node:stream in step 5. These
-// cover the surface era code actually touches on process.stdout: write(), fd,
-// isTTY, and enough of the EventEmitter shape not to throw.
-
-function makeStdioWriter(native, fd) {
-    const stream = {
-        fd,
-        writable: true,
-        isTTY: native.isTTY(fd),
-
-        write(chunk, encoding, callback) {
-            const cb = typeof encoding === 'function' ? encoding : callback;
-
-            native.writeSync(fd, typeof chunk === 'string' ? chunk : chunk);
-
-            if (typeof cb === 'function') {
-                cb();
-            }
-
-            return true;
-        },
-
-        end(chunk) {
-            if (chunk !== undefined && chunk !== null) {
-                stream.write(chunk);
-            }
-
-            return stream;
-        },
-
-        // Writes are synchronous, so there is never anything to flush.
-        cork() {},
-        uncork() {}
-    };
-
-    makeEmitter(stream);
-
-    return stream;
-}
-
 // --- the object -------------------------------------------------------------
 
-function handleUncaught(err) {
+function handleUncaught(err, origin = 'uncaughtException') {
+    // The monitor sees every uncaught error and cannot handle any of them.
+    process.emit('uncaughtExceptionMonitor', err, origin);
+
     if (process.listenerCount('uncaughtException') > 0) {
-        process.emit('uncaughtException', err);
+        process.emit('uncaughtException', err, origin);
 
         return;
     }
@@ -240,7 +176,7 @@ function handleUncaught(err) {
 
 const process = Object.create(null);
 
-const emitter = makeEmitter(process, true);
+const emitter = makeEmitter(process);
 
 let exited = false;
 
@@ -250,54 +186,211 @@ function runExitHandlers(code) {
     }
 
     exited = true;
-    emitter.emit('exit', code);
+    process._exiting = true;
+    process.emit('exit', code);
+}
+
+// --- process.env --------------------------------------------------------------
+//
+// The environment itself is txiki's; this is Node's surface over it. Values are
+// always strings — assigning undefined stores "undefined", as it does in Node —
+// and a name that is not set falls through to Object.prototype, which is where
+// the `process.env.hasOwnProperty('X')` that era code is full of comes from.
+function makeEnv(env) {
+    const descriptor = value => ({ value, writable: true, enumerable: true, configurable: true });
+
+    return new Proxy({}, {
+        get(target, key) {
+            const value = typeof key === 'string' ? env[key] : undefined;
+
+            return value !== undefined ? value : Reflect.get(target, key);
+        },
+
+        set(target, key, value) {
+            if (typeof key === 'symbol' || typeof value === 'symbol') {
+                throw new TypeError('Cannot convert a Symbol value to a string');
+            }
+
+            env[key] = String(value);
+
+            return true;
+        },
+
+        has: (target, key) => typeof key === 'string' && env[key] !== undefined,
+
+        deleteProperty(target, key) {
+            if (typeof key === 'string') {
+                delete env[key];
+            }
+
+            return true;
+        },
+
+        ownKeys: () => Object.keys(env),
+
+        getOwnPropertyDescriptor(target, key) {
+            const value = typeof key === 'string' ? env[key] : undefined;
+
+            return value === undefined ? undefined : descriptor(value);
+        },
+
+        defineProperty(target, key, desc) {
+            if (!('value' in desc) || desc.configurable === false || desc.writable === false ||
+                desc.enumerable === false) {
+                const err = new TypeError("'process.env' only accepts a configurable, writable, " +
+                    "and enumerable data descriptor");
+
+                err.code = 'ERR_INVALID_OBJECT_DEFINE_PROPERTY';
+
+                throw err;
+            }
+
+            env[key] = String(desc.value);
+
+            return true;
+        }
+    });
+}
+
+// --- warnings -----------------------------------------------------------------
+
+// Node's default 'warning' listener. It is a real listener, so a program that
+// adds its own sees the warning as well as, not instead of, this line.
+function printWarning(native, warning) {
+    if (process.noDeprecation && warning.name === 'DeprecationWarning') {
+        return;
+    }
+
+    const code = warning.code ? `[${warning.code}] ` : '';
+    const detail = warning.detail ? `\n${warning.detail}` : '';
+
+    native.writeSync(2, `(node:${process.pid}) ${code}${warning.name}: ${warning.message}${detail}\n`);
+}
+
+// emitWarning(warning[, type[, code]]) and emitWarning(warning, { type, code, detail }).
+function emitWarning(warning, type, code) {
+    let detail;
+
+    if (type !== null && typeof type === 'object') {
+        ({ type, code, detail } = type);
+    }
+
+    if (typeof warning === 'string') {
+        warning = new Error(warning);
+        warning.name = String(type || 'Warning');
+
+        if (typeof code === 'string') {
+            warning.code = code;
+        }
+
+        if (typeof detail === 'string') {
+            warning.detail = detail;
+        }
+    } else if (!(warning instanceof Error)) {
+        const err = new TypeError('The "warning" argument must be of type string or an instance of Error');
+
+        err.code = 'ERR_INVALID_ARG_TYPE';
+
+        throw err;
+    }
+
+    if (warning.name === 'DeprecationWarning') {
+        if (process.noDeprecation) {
+            return;
+        }
+
+        if (process.throwDeprecation) {
+            nextTick(() => {
+                throw warning;
+            });
+
+            return;
+        }
+    }
+
+    nextTick(() => process.emit('warning', warning));
+}
+
+// process.uptime() counts from here — this process's start, not the machine's.
+const STARTED = performance.now();
+
+// --- becoming an EventEmitter ---------------------------------------------------
+
+// Swaps the bootstrap emitter for node:events, carrying over anything already
+// registered. After this process has prependListener, setMaxListeners,
+// eventNames and the rest — `process.setMaxListeners(0)` is in a great deal of
+// era code — and `process instanceof EventEmitter` is true.
+export function rebaseProcess(EventEmitter, native) {
+    const carried = emitter.listeners;
+
+    for (const key of ['on', 'off', 'once', 'emit', 'addListener', 'removeListener', 'listeners',
+        'listenerCount', 'removeAllListeners']) {
+        delete process[key];
+    }
+
+    // process → process.prototype → EventEmitter.prototype, as in Node.
+    const ctor = { process: function () {} }.process;
+
+    ctor.prototype = Object.create(EventEmitter.prototype, {
+        constructor: { value: ctor, writable: true, enumerable: false, configurable: true }
+    });
+
+    Object.setPrototypeOf(process, ctor.prototype);
+    EventEmitter.call(process);
+    process.on('warning', warning => printWarning(native, warning));
+
+    for (const event of Object.keys(carried)) {
+        for (const listener of carried[event]) {
+            process.on(event, listener);
+        }
+    }
+
+    installSignals(native);
 }
 
 // --- signals ------------------------------------------------------------------
 //
 // process.on('SIGINT', fn) has to *do* something: until a listener exists the
 // signal takes its default action, and from then on it is delivered here
-// instead. So the listener count drives a watcher in runtime/src/process.c —
-// started with the first listener, stopped with the last, at which point the
-// default action is back. That is the whole of Node's behavior, and it is what
-// makes graceful shutdown possible.
+// instead. So listeners drive a watcher in runtime/src/process.c — started with
+// a signal's first listener, stopped with its last, at which point the default
+// action is back. That is the whole of Node's behavior, and Node wires it the
+// same way: off the emitter's own 'newListener' and 'removeListener' events.
 function installSignals(native) {
     const watchers = new Map();
     const isSignal = name => typeof name === 'string' && name.startsWith('SIG') &&
         typeof native.constants[name] === 'number';
 
-    watchedEvents = () => [...watchers.keys()];
-
-    listenersChanged = event => {
-        if (!isSignal(event)) {
+    // Fires before the listener is added, so a signal that cannot be caught
+    // (SIGKILL) throws out of process.on() and the listener never lands.
+    process.on('newListener', event => {
+        if (!isSignal(event) || watchers.has(event)) {
             return;
         }
 
-        const count = emitter.listenerCount(event);
+        watchers.set(event, native.process.signalWatch(native.constants[event], signum => {
+            try {
+                process.emit(event, event, signum);
+            } catch (err) {
+                handleUncaught(err);
+            }
 
-        if (count > 0 && !watchers.has(event)) {
-            watchers.set(event, native.process.signalWatch(native.constants[event], signum => {
-                try {
-                    emitter.emit(event, event, signum);
-                } catch (err) {
-                    handleUncaught(err);
-                }
+            // Entered from the loop with nothing of the user's on the stack, so
+            // ticks and promise jobs can drain here as they do after a timer.
+            drainTicks();
+            native.runMicrotasks();
+        }));
+    });
 
-                // Entered from the loop with nothing of the user's on the
-                // stack, so ticks and promise jobs can drain here as they do
-                // after a timer.
-                drainTicks();
-                native.runMicrotasks();
-            }));
-        } else if (count === 0 && watchers.has(event)) {
+    process.on('removeListener', event => {
+        if (watchers.has(event) && process.listenerCount(event) === 0) {
             watchers.get(event).stop();
             watchers.delete(event);
         }
-    };
+    });
 }
 
 export function createProcess(native, argv) {
-    installSignals(native);
 
     Object.assign(process, {
         // Node's argv is [execPath, scriptPath, ...rest].
@@ -308,7 +401,7 @@ export function createProcess(native, argv) {
         argv0: tjs.args[0] ?? 'node',
         execPath: resolve(tjs.exePath),
         execArgv: [],
-        env: tjs.env,
+        env: makeEnv(tjs.env),
         pid: tjs.pid,
         ppid: tjs.ppid,
         platform: native.platform,
@@ -318,21 +411,29 @@ export function createProcess(native, argv) {
         version: NODE_COMPAT_VERSION,
         versions: Object.freeze({ ...VERSIONS, node: NODE_COMPAT_VERSION.slice(1) }),
         release: Object.freeze({ name: 'node' }),
+        // Build configuration, in Node's shape. Nothing was configured with gyp,
+        // so it is empty — but code reads process.config.variables unguarded.
+        config: Object.freeze({ target_defaults: Object.freeze({}), variables: Object.freeze({}) }),
 
         cwd: () => resolve(tjs.cwd),
         chdir: dir => tjs.chdir(dir),
-        uptime: () => resolve(tjs.system.uptime),
+        uptime: () => (performance.now() - STARTED) / 1000,
         nextTick,
 
         hrtime,
 
+        // An 'exit' listener may still change process.exitCode, so the code is
+        // read again after they have run. reallyExit is the last step and is a
+        // property because signal-exit, and everything built on it, wraps it.
         exit(code) {
-            const status = code ?? process.exitCode ?? 0;
+            if (code !== undefined && code !== null) {
+                process.exitCode = code;
+            }
 
-            process.exitCode = status;
-            runExitHandlers(status);
-            tjs.exit(status);
+            runExitHandlers(process.exitCode || 0);
+            process.reallyExit(process.exitCode || 0);
         },
+        reallyExit: code => tjs.exit(Number(code) || 0),
 
         getuid: () => native.process.ids().uid,
         getgid: () => native.process.ids().gid,
@@ -369,10 +470,19 @@ export function createProcess(native, argv) {
             return true;
         },
 
-        // Enough of the shape that era code calling these does not crash.
-        emitWarning(warning) {
-            console.error(`(node) Warning: ${warning}`);
+        emitWarning,
+
+        // CPU time this process has used, in microseconds; given an earlier
+        // reading, the time used since.
+        cpuUsage(previous) {
+            const { user, system } = native.process.rusage();
+
+            return previous
+                ? { user: user - previous.user, system: system - previous.system }
+                : { user, system };
         },
+
+        // Enough of the shape that era code calling this does not crash.
         umask: () => 0,
         memoryUsage: Object.assign(() => {
             const { rss, heapTotal, heapUsed } = native.os.memory();
@@ -380,9 +490,6 @@ export function createProcess(native, argv) {
             return { rss, heapTotal, heapUsed, external: 0, arrayBuffers: 0 };
         }, { rss: () => native.os.memory().rss })
     });
-
-    process.stdout = makeStdioWriter(native, 1);
-    process.stderr = makeStdioWriter(native, 2);
 
     // An unhandled rejection is an uncaught exception, as it has been on Node
     // since v15 — unless something listens for 'unhandledRejection', in which
@@ -397,7 +504,7 @@ export function createProcess(native, argv) {
             return;
         }
 
-        handleUncaught(event.reason);
+        handleUncaught(event.reason, 'unhandledRejection');
     });
 
     // Natural termination: txiki fires beforeunload on the global when the loop
@@ -405,14 +512,13 @@ export function createProcess(native, argv) {
     // preventDefault — we only want the notification. tessel-export.js relies on
     // process.on('exit'), so this is part of the device API floor.
     globalThis.addEventListener('beforeunload', () => {
-        const code = process.exitCode ?? 0;
-
-        runExitHandlers(code);
+        runExitHandlers(process.exitCode || 0);
 
         // Node exits with process.exitCode when the loop drains, not just when
-        // exit() is called explicitly. Nothing else consults it, so say so here.
-        if (code !== 0) {
-            tjs.exit(code);
+        // exit() is called explicitly — and reads it after the 'exit' listeners,
+        // which may have set it. Nothing else consults it, so say so here.
+        if (process.exitCode) {
+            process.reallyExit(process.exitCode);
         }
     });
 

@@ -581,6 +581,29 @@ static JSValue t2_ids(JSContext *ctx, JSValue this_val, int argc, JSValue *argv)
     return obj;
 }
 
+/* rusage() -> { user, system, maxRss }
+ *
+ * CPU time in microseconds and peak resident set in bytes — uv_getrusage, which
+ * is what process.cpuUsage() is made of. */
+static JSValue t2_rusage(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    uv_rusage_t ru;
+    int r = uv_getrusage(&ru);
+
+    if (r != 0) {
+        return t2_throw_uv(ctx, r, "uv_getrusage", NULL);
+    }
+
+    JSValue obj = JS_NewObject(ctx);
+
+    JS_SetPropertyStr(ctx, obj, "user",
+                      JS_NewInt64(ctx, (int64_t) ru.ru_utime.tv_sec * 1000000 + ru.ru_utime.tv_usec));
+    JS_SetPropertyStr(ctx, obj, "system",
+                      JS_NewInt64(ctx, (int64_t) ru.ru_stime.tv_sec * 1000000 + ru.ru_stime.tv_usec));
+    JS_SetPropertyStr(ctx, obj, "maxRss", JS_NewInt64(ctx, (int64_t) ru.ru_maxrss * 1024));
+
+    return obj;
+}
+
 static const JSCFunctionListEntry t2_proc_proto[] = {
     JS_CFUNC_DEF("kill", 1, t2_proc_kill),
     JS_CFUNC_MAGIC_DEF("ref", 0, t2_proc_set_ref, 1),
@@ -905,6 +928,7 @@ void t2_register_process(JSContext *ctx, JSValue natives) {
     JS_SetPropertyStr(ctx, process, "spawnSync", JS_NewCFunction(ctx, t2_proc_spawn_sync, "spawnSync", 1));
     JS_SetPropertyStr(ctx, process, "kill", JS_NewCFunction(ctx, t2_kill, "kill", 2));
     JS_SetPropertyStr(ctx, process, "ids", JS_NewCFunction(ctx, t2_ids, "ids", 0));
+    JS_SetPropertyStr(ctx, process, "rusage", JS_NewCFunction(ctx, t2_rusage, "rusage", 0));
     JS_SetPropertyStr(ctx, process, "signalWatch", JS_NewCFunction(ctx, t2_signal_watch, "signalWatch", 2));
 
     JS_SetPropertyStr(ctx, natives, "process", process);
