@@ -1,0 +1,8 @@
+{
+  "name": "t2-usb-tools",
+  "private": true,
+  "description": "t2-cli on a current Node, and USB flash recovery for the Tessel 2",
+  "scripts": { "test": "node test/flash.js && node test/t2-usb.js" },
+  "dependencies": { "t2-cli": "0.1.23", "usb": "^2.13.0" },
+  "overrides": { "usb": "$usb" }
+}

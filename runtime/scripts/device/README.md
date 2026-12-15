@@ -15,3 +15,5 @@ for the Phase 0 spike (see [../../docs/phase0-results.md](../../docs/phase0-resu
   and `spid-test.js` to `/root` and run `sh /root/t2-phase0.sh`.
 - `spid-test.js` — exercises the spid Unix-socket protocol from the runtime
   (echo, GPIO high/low with readback on port A pin 5).
+
+USB tools, including t2-cli and flash recovery, are in [../usb](../usb/README.md).

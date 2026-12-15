@@ -1,0 +1,11 @@
+#!/bin/sh
+# t2-cli on a current Node. Usage is t2-cli's own; see README.md.
+here=$(cd "$(dirname "$0")" && pwd)
+case "$1" in
+  restore|update)
+    echo "t2 $1 is disabled: it would overwrite this board with Tessel's old images." >&2
+    echo "To restore a backup over USB, use $here/t2flash.js." >&2
+    exit 2 ;;
+esac
+NODE_OPTIONS="$NODE_OPTIONS --require \"$here/t2-preload.js\" --no-deprecation" \
+  exec node "$here/node_modules/t2-cli/bin/tessel-2.js" "$@"

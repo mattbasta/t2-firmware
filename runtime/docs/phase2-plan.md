@@ -490,11 +490,18 @@ runtime, not flash at rest, which is where Phase 0's 4.7 MB RSS against Node 4's
 
 Still open:
 
-- **`t2 run` blinky needs a working t2-cli.** Its `node-usb` 1.x will not build
-  on a modern Node, and forcing `usb@2` gets as far as a failed vendor-interface
-  handshake. **Decided: investigate the handshake failure on the device** rather
-  than route around it — it is a rabbit hole, but the alternative leaves the
-  gate resting on a tool nobody can run.
+- **`t2 run` blinky: done over LAN, USB waits for a cable.** On 2026-12-15 the
+  real t2-cli bundled, deployed and ran blinky on the board with this runtime,
+  with the LEDs confirmed by sampling their brightness. `node -p`, which t2-cli
+  uses to read `process.versions`, works. See
+  [scripts/usb](../scripts/usb/README.md).
+- **The USB handshake: one cause found, one still open.** t2-cli's USB streams
+  break on a current Node and can hang after a command finishes; that is fixed
+  and tested. The `LIBUSB_TRANSFER_ERROR` seen in September is a different
+  symptom, seen while the USB bridge was wedged, and needs the board on USB.
+- **Nothing flashes the board until USB recovery has been proven on it.** The
+  flash altsetting is the way back from a bad image, and
+  `scripts/usb/t2flash.js` has only met a simulator.
 - **"nodeunit suite green on device"** is left to judgement, and may move to a
   later phase. Running grunt, nodeunit and sinon *on the board* is a much larger
   ask than running the assertions; the plan is to exercise the suite against
