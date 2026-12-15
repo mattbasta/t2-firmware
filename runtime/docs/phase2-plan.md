@@ -502,10 +502,12 @@ Still open:
 - **Nothing flashes the board until USB recovery has been proven on it.** The
   flash altsetting is the way back from a bad image, and
   `scripts/usb/t2flash.js` has only met a simulator.
-- **"nodeunit suite green on device"** is left to judgement, and may move to a
-  later phase. Running grunt, nodeunit and sinon *on the board* is a much larger
-  ask than running the assertions; the plan is to exercise the suite against
-  this runtime on a host first and treat on-device as its own checkpoint.
+- **"nodeunit suite green on device": done, 2026-12-15.** 231 of 231 tests,
+  1,052 assertions, from `/usr/bin/node` on the board; stock Node 4.2.1 on the
+  same board passes the same ones. 18.2 s against 42.2 s, run one file at a time.
+  It uses nodeunit's core and the real suite, without grunt, and with nodeunit's
+  unused `http` and `vm` loads removed ([test/nodeunit](../test/nodeunit/bundle.sh)).
+  `vm` is missing from the runtime and was not on any list.
 - **Upstreaming patches 0002/0003/0004.** All three were written to be
   upstreamable. Four patches is a reasonable series to actually send; not on the
   critical path.
