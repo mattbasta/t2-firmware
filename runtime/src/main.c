@@ -13,12 +13,38 @@
 #include "t2.h"
 #include "tjs.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
 /* Our JS bootstrap, compiled to QuickJS bytecode by runtime/scripts/build-js.sh
  * and committed as runtime/src/bundles/entry.c. */
 extern const uint8_t t2__entry[];
 extern const uint32_t t2__entry_size;
 
+/* A program can be started with its standard descriptors closed, and the next
+ * things opened then take their numbers. Those would be the event loop's, so
+ * console.log() would write to an epoll descriptor, or to the first file the
+ * script opened. Node fills the gaps with /dev/null, and so does this. */
+static void t2_open_standard_fds(void) {
+    for (int fd = 0; fd <= 2; fd++) {
+        struct stat st;
+
+        if (fstat(fd, &st) == 0 || errno != EBADF) {
+            continue;
+        }
+
+        /* The lowest free number, which is this one. */
+        if (open("/dev/null", O_RDWR) != fd) {
+            abort();
+        }
+    }
+}
+
 int main(int argc, char **argv) {
+    t2_open_standard_fds(); /* before anything else opens something */
+
     TJS_Initialize(argc, argv);
 
     TJSRunOptions options;

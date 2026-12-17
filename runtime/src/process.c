@@ -27,7 +27,6 @@
 #include <unistd.h>
 #include <uv.h>
 
-#define T2_COUNTOF(x) (sizeof(x) / sizeof((x)[0]))
 #define T2_STDIO_MAX 8
 
 /* --- argument marshalling --------------------------------------------------- */
@@ -54,17 +53,14 @@ static int t2_string_array(JSContext *ctx, JSValue value, char ***out) {
     }
 
     uint32_t count;
-    JSValue length = JS_GetPropertyStr(ctx, value, "length");
+    T2_LOCAL(length, ctx, JS_GetPropertyStr(ctx, value, "length"));
 
     if (JS_ToUint32(ctx, &count, length)) {
-        JS_FreeValue(ctx, length);
-
         return -1;
     }
 
-    JS_FreeValue(ctx, length);
-
-    char **list = calloc(count + 1, sizeof(*list));
+    /* Plain calloc, which checks the multiplication; the + 1 is ours to check. */
+    char **list = count < UINT32_MAX ? calloc((size_t) count + 1, sizeof(*list)) : NULL;
 
     if (!list) {
         JS_ThrowOutOfMemory(ctx);
@@ -72,117 +68,99 @@ static int t2_string_array(JSContext *ctx, JSValue value, char ***out) {
         return -1;
     }
 
-    for (uint32_t i = 0; i < count; i++) {
-        JSValue item = JS_GetPropertyUint32(ctx, value, i);
-        const char *str = JS_ToCString(ctx, item);
+    /* The caller frees it from here, whatever happens below. */
+    *out = list;
 
-        JS_FreeValue(ctx, item);
+    for (uint32_t i = 0; i < count; i++) {
+        T2_LOCAL(item, ctx, JS_GetPropertyUint32(ctx, value, i));
+        T2_CSTRING(str, ctx, item);
 
         if (!str) {
-            t2_free_strings(list);
-
             return -1;
         }
 
         list[i] = strdup(str);
-        JS_FreeCString(ctx, str);
-    }
 
-    *out = list;
+        if (!list[i]) {
+            JS_ThrowOutOfMemory(ctx);
+
+            return -1;
+        }
+    }
 
     return 0;
 }
 
 /* The options both spawn forms share: { file, args, env, cwd, detached, uid, gid }. */
 typedef struct {
+    JSContext *ctx;
     const char *file;
     const char *cwd;
     char **args;
     char **env;
 } t2_spawn_strings_t;
 
-static void t2_spawn_strings_free(JSContext *ctx, t2_spawn_strings_t *s) {
+static void t2_spawn_strings_end(t2_spawn_strings_t *s) {
     if (s->file) {
-        JS_FreeCString(ctx, s->file);
+        JS_FreeCString(s->ctx, s->file);
     }
 
     if (s->cwd) {
-        JS_FreeCString(ctx, s->cwd);
+        JS_FreeCString(s->ctx, s->cwd);
     }
 
     t2_free_strings(s->args);
     t2_free_strings(s->env);
 }
 
+/* An id as an option: -1 for one that is not there. */
+static int t2_spawn_id(JSContext *ctx, JSValue opts, const char *name, int32_t *id) {
+    T2_LOCAL(v, ctx, JS_GetPropertyStr(ctx, opts, name));
+
+    return JS_IsNumber(v) ? JS_ToInt32(ctx, id, v) : -1;
+}
+
 static int t2_spawn_options(JSContext *ctx, JSValue opts, uv_process_options_t *options, t2_spawn_strings_t *strings) {
-    memset(strings, 0, sizeof(*strings));
+    T2_LOCAL(file, ctx, JS_GetPropertyStr(ctx, opts, "file"));
+    T2_LOCAL(args, ctx, JS_GetPropertyStr(ctx, opts, "args"));
+    T2_LOCAL(env, ctx, JS_GetPropertyStr(ctx, opts, "env"));
+    T2_LOCAL(cwd, ctx, JS_GetPropertyStr(ctx, opts, "cwd"));
+    T2_LOCAL(detached, ctx, JS_GetPropertyStr(ctx, opts, "detached"));
 
-    JSValue v = JS_GetPropertyStr(ctx, opts, "file");
+    strings->file = JS_ToCString(ctx, file); /* t2_spawn_strings_end frees these */
 
-    strings->file = JS_ToCString(ctx, v);
-    JS_FreeValue(ctx, v);
-
-    if (!strings->file) {
+    if (!strings->file || t2_string_array(ctx, args, &strings->args) || t2_string_array(ctx, env, &strings->env)) {
         return -1;
     }
 
-    v = JS_GetPropertyStr(ctx, opts, "args");
+    if (JS_IsString(cwd)) {
+        strings->cwd = JS_ToCString(ctx, cwd);
 
-    int r = t2_string_array(ctx, v, &strings->args);
-
-    JS_FreeValue(ctx, v);
-
-    if (r) {
-        return -1;
+        if (!strings->cwd) {
+            return -1;
+        }
     }
-
-    v = JS_GetPropertyStr(ctx, opts, "env");
-    r = t2_string_array(ctx, v, &strings->env);
-    JS_FreeValue(ctx, v);
-
-    if (r) {
-        return -1;
-    }
-
-    v = JS_GetPropertyStr(ctx, opts, "cwd");
-
-    if (JS_IsString(v)) {
-        strings->cwd = JS_ToCString(ctx, v);
-    }
-
-    JS_FreeValue(ctx, v);
 
     options->file = strings->file;
     options->args = strings->args;
     options->env = strings->env;
     options->cwd = strings->cwd;
 
-    v = JS_GetPropertyStr(ctx, opts, "detached");
-
-    if (JS_ToBool(ctx, v)) {
+    if (JS_ToBool(ctx, detached)) {
         options->flags |= UV_PROCESS_DETACHED;
     }
 
-    JS_FreeValue(ctx, v);
-
     int32_t id;
 
-    v = JS_GetPropertyStr(ctx, opts, "uid");
-
-    if (JS_IsNumber(v) && !JS_ToInt32(ctx, &id, v)) {
+    if (t2_spawn_id(ctx, opts, "uid", &id) == 0) {
         options->flags |= UV_PROCESS_SETUID;
         options->uid = (uv_uid_t) id;
     }
 
-    JS_FreeValue(ctx, v);
-    v = JS_GetPropertyStr(ctx, opts, "gid");
-
-    if (JS_IsNumber(v) && !JS_ToInt32(ctx, &id, v)) {
+    if (t2_spawn_id(ctx, opts, "gid", &id) == 0) {
         options->flags |= UV_PROCESS_SETGID;
         options->gid = (uv_gid_t) id;
     }
-
-    JS_FreeValue(ctx, v);
 
     return 0;
 }
@@ -214,10 +192,7 @@ static void t2_proc_release(t2_proc_t *p) {
     p->running = 0;
     t2_live_remove(&p->live);
 
-    JSValue self = p->self;
-
-    p->self = JS_UNDEFINED;
-    JS_FreeValue(p->ctx, self);
+    JS_FreeValue(p->ctx, t2_take(&p->self));
 }
 
 static void t2_proc_teardown(t2_live_t *live) {
@@ -228,19 +203,10 @@ static void t2_proc_teardown(t2_live_t *live) {
 static void t2_proc_exit_cb(uv_process_t *handle, int64_t exit_status, int term_signal) {
     t2_proc_t *p = handle->data;
     JSContext *ctx = p->ctx;
-    JSValue on_exit = JS_DupValue(ctx, p->on_exit);
     JSValue args[2] = { JS_NewInt64(ctx, exit_status), JS_NewInt32(ctx, term_signal) };
-    JSValue ret = JS_Call(ctx, on_exit, JS_UNDEFINED, 2, args);
 
-    if (JS_IsException(ret)) {
-        t2_report_exception(ctx, "a child process exit callback");
-    }
-
-    JS_FreeValue(ctx, ret);
-    JS_FreeValue(ctx, args[0]);
-    JS_FreeValue(ctx, args[1]);
-    JS_FreeValue(ctx, on_exit);
-
+    /* `p` outlives this: only the line after it lets go of the handle. */
+    t2_call(ctx, p->on_exit, 2, args, "a child process exit callback");
     t2_proc_release(p);
 }
 
@@ -284,29 +250,29 @@ static JSClassDef t2_proc_class = {
 static JSValue t2_proc_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     uv_process_options_t options;
     uv_stdio_container_t stdio[T2_STDIO_MAX];
-    t2_spawn_strings_t strings;
+    T2_CLEANUP(t2_spawn_strings_end) t2_spawn_strings_t strings = { ctx };
 
     memset(&options, 0, sizeof(options));
 
     if (t2_spawn_options(ctx, argv[0], &options, &strings)) {
-        t2_spawn_strings_free(ctx, &strings);
-
         return JS_EXCEPTION;
     }
 
-    JSValue stdio_list = JS_GetPropertyStr(ctx, argv[0], "stdio");
-    JSValue length = JS_GetPropertyStr(ctx, stdio_list, "length");
+    /* Held to the end: the entries are handles libuv is about to be given. */
+    T2_LOCAL(stdio_list, ctx, JS_GetPropertyStr(ctx, argv[0], "stdio"));
+    T2_LOCAL(length, ctx, JS_GetPropertyStr(ctx, stdio_list, "length"));
     uint32_t count = 0;
 
-    JS_ToUint32(ctx, &count, length);
-    JS_FreeValue(ctx, length);
+    if (JS_ToUint32(ctx, &count, length)) {
+        return JS_EXCEPTION;
+    }
 
     if (count > T2_STDIO_MAX) {
-        count = T2_STDIO_MAX;
+        return t2_throw_uv(ctx, UV_EINVAL, "spawn", strings.file);
     }
 
     for (uint32_t i = 0; i < count; i++) {
-        JSValue item = JS_GetPropertyUint32(ctx, stdio_list, i);
+        T2_LOCAL(item, ctx, JS_GetPropertyUint32(ctx, stdio_list, i));
         uv_stream_t *stream = t2_net_stream_of(item);
 
         if (stream) {
@@ -324,24 +290,21 @@ static JSValue t2_proc_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue
         } else {
             stdio[i].flags = UV_IGNORE;
         }
-
-        JS_FreeValue(ctx, item);
     }
-
-    JS_FreeValue(ctx, stdio_list);
 
     options.stdio = stdio;
     options.stdio_count = (int) count;
     options.exit_cb = t2_proc_exit_cb;
 
-    JSValue obj = JS_NewObjectClass(ctx, t2_proc_class_id);
+    T2_LOCAL(obj, ctx, JS_NewObjectClass(ctx, t2_proc_class_id));
+
+    if (JS_IsException(obj)) {
+        return JS_EXCEPTION;
+    }
+
     t2_proc_t *p = calloc(1, sizeof(*p));
 
-    if (JS_IsException(obj) || !p) {
-        free(p);
-        JS_FreeValue(ctx, obj);
-        t2_spawn_strings_free(ctx, &strings);
-
+    if (!p) {
         return JS_ThrowOutOfMemory(ctx);
     }
 
@@ -350,7 +313,7 @@ static JSValue t2_proc_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue
     p->on_exit = JS_DupValue(ctx, argv[1]);
     p->live.teardown = t2_proc_teardown;
     p->handle.data = p;
-    JS_SetOpaque(obj, p);
+    JS_SetOpaque(obj, p); /* the object's finalizer frees it from here */
 
     p->started = 1;
 
@@ -359,15 +322,8 @@ static JSValue t2_proc_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue
     if (r != 0) {
         /* The finalizer closes the handle, which libuv requires even when
          * the spawn failed. */
-        JSValue err = t2_throw_uv(ctx, r, "spawn", strings.file);
-
-        t2_spawn_strings_free(ctx, &strings);
-        JS_FreeValue(ctx, obj);
-
-        return err;
+        return t2_throw_uv(ctx, r, "spawn", strings.file);
     }
-
-    t2_spawn_strings_free(ctx, &strings);
 
     p->running = 1;
     p->self = JS_DupValue(ctx, obj);
@@ -375,7 +331,7 @@ static JSValue t2_proc_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue
 
     JS_SetPropertyStr(ctx, obj, "pid", JS_NewInt32(ctx, p->handle.pid));
 
-    return obj;
+    return JS_DupValue(ctx, obj);
 }
 
 /* handle.kill(signum) -> 0 or a negative errno, so JS can tell "already gone"
@@ -450,10 +406,7 @@ static void t2_signal_release(t2_signal_t *w) {
     uv_signal_stop(&w->handle);
     t2_live_remove(&w->live);
 
-    JSValue self = w->self;
-
-    w->self = JS_UNDEFINED;
-    JS_FreeValue(w->ctx, self);
+    JS_FreeValue(w->ctx, t2_take(&w->self));
 }
 
 static void t2_signal_teardown(t2_live_t *live) {
@@ -462,17 +415,9 @@ static void t2_signal_teardown(t2_live_t *live) {
 
 static void t2_signal_cb(uv_signal_t *handle, int signum) {
     t2_signal_t *w = handle->data;
-    JSContext *ctx = w->ctx;
-    JSValue callback = JS_DupValue(ctx, w->callback);
-    JSValue arg = JS_NewInt32(ctx, signum);
-    JSValue ret = JS_Call(ctx, callback, JS_UNDEFINED, 1, &arg);
+    JSValue arg = JS_NewInt32(w->ctx, signum);
 
-    if (JS_IsException(ret)) {
-        t2_report_exception(ctx, "a signal handler");
-    }
-
-    JS_FreeValue(ctx, ret);
-    JS_FreeValue(ctx, callback);
+    t2_call(w->ctx, w->callback, 1, &arg, "a signal handler");
 }
 
 static void t2_signal_finalizer(JSRuntime *rt, JSValue val) {
@@ -516,13 +461,15 @@ static JSValue t2_signal_watch(JSContext *ctx, JSValue this_val, int argc, JSVal
         return JS_EXCEPTION;
     }
 
-    JSValue obj = JS_NewObjectClass(ctx, t2_signal_class_id);
+    T2_LOCAL(obj, ctx, JS_NewObjectClass(ctx, t2_signal_class_id));
+
+    if (JS_IsException(obj)) {
+        return JS_EXCEPTION;
+    }
+
     t2_signal_t *w = calloc(1, sizeof(*w));
 
-    if (JS_IsException(obj) || !w) {
-        free(w);
-        JS_FreeValue(ctx, obj);
-
+    if (!w) {
         return JS_ThrowOutOfMemory(ctx);
     }
 
@@ -538,8 +485,7 @@ static JSValue t2_signal_watch(JSContext *ctx, JSValue this_val, int argc, JSVal
     int r = uv_signal_start(&w->handle, t2_signal_cb, signum);
 
     if (r != 0) {
-        JS_FreeValue(ctx, obj); /* the finalizer closes the handle */
-
+        /* The finalizer closes the handle. */
         return t2_throw_uv(ctx, r, "uv_signal_start", NULL);
     }
 
@@ -549,7 +495,7 @@ static JSValue t2_signal_watch(JSContext *ctx, JSValue this_val, int argc, JSVal
     w->self = JS_DupValue(ctx, obj);
     t2_live_add(&w->live);
 
-    return obj;
+    return JS_DupValue(ctx, obj);
 }
 
 /* watcher.stop() — the signal goes back to its default action. */
@@ -637,6 +583,18 @@ typedef struct t2_sync {
     int kill_signal;
     double max_buffer;
 } t2_sync_t;
+
+static void t2_sync_end(t2_sync_t **slot) {
+    t2_sync_t *s = *slot;
+
+    if (s) {
+        for (int i = 0; i < 3; i++) {
+            free(s->pipes[i].buf);
+        }
+
+        free(s);
+    }
+}
 
 static void t2_sync_pipe_closed(uv_handle_t *handle) {
     ((t2_sync_pipe_t *) handle->data)->open = 0;
@@ -748,8 +706,8 @@ static void t2_sync_timer_cb(uv_timer_t *timer) {
 static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     uv_process_options_t options;
     uv_stdio_container_t stdio[3];
-    t2_spawn_strings_t strings;
-    t2_sync_t *s = calloc(1, sizeof(*s));
+    T2_CLEANUP(t2_spawn_strings_end) t2_spawn_strings_t strings = { ctx };
+    T2_CLEANUP(t2_sync_end) t2_sync_t *s = calloc(1, sizeof(*s));
 
     if (!s) {
         return JS_ThrowOutOfMemory(ctx);
@@ -758,46 +716,45 @@ static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JS
     memset(&options, 0, sizeof(options));
 
     if (t2_spawn_options(ctx, argv[0], &options, &strings)) {
-        t2_spawn_strings_free(ctx, &strings);
-        free(s);
-
         return JS_EXCEPTION;
     }
 
     double timeout = 0;
     int32_t kill_signal = SIGTERM;
-    JSValue v = JS_GetPropertyStr(ctx, argv[0], "timeout");
+    T2_LOCAL(v_timeout, ctx, JS_GetPropertyStr(ctx, argv[0], "timeout"));
+    T2_LOCAL(v_max_buffer, ctx, JS_GetPropertyStr(ctx, argv[0], "maxBuffer"));
+    T2_LOCAL(v_kill_signal, ctx, JS_GetPropertyStr(ctx, argv[0], "killSignal"));
+    T2_LOCAL(stdio_list, ctx, JS_GetPropertyStr(ctx, argv[0], "stdio"));
 
-    JS_ToFloat64(ctx, &timeout, v);
-    JS_FreeValue(ctx, v);
-    v = JS_GetPropertyStr(ctx, argv[0], "maxBuffer");
-    JS_ToFloat64(ctx, &s->max_buffer, v);
-    JS_FreeValue(ctx, v);
-    v = JS_GetPropertyStr(ctx, argv[0], "killSignal");
-
-    if (JS_IsNumber(v)) {
-        JS_ToInt32(ctx, &kill_signal, v);
+    if (JS_ToFloat64(ctx, &timeout, v_timeout) || JS_ToFloat64(ctx, &s->max_buffer, v_max_buffer) ||
+        (JS_IsNumber(v_kill_signal) && JS_ToInt32(ctx, &kill_signal, v_kill_signal))) {
+        return JS_EXCEPTION;
     }
 
-    JS_FreeValue(ctx, v);
     s->kill_signal = kill_signal;
 
-    /* The input has to stay alive until the write completes; it does, because
-     * nothing can collect it while this function is on the stack. */
-    JSValue input = JS_GetPropertyStr(ctx, argv[0], "input");
+    /* Held until the write completes. Nothing pins it: no JS runs before this
+     * function returns. */
+    T2_LOCAL(input, ctx, JS_GetPropertyStr(ctx, argv[0], "input"));
     size_t input_len = 0;
-    uint8_t *input_bytes = JS_IsUndefined(input) || JS_IsNull(input) ? NULL : JS_GetUint8Array(ctx, &input_len, input);
+    uint8_t *input_bytes = NULL;
 
-    if (!input_bytes && JS_HasException(ctx)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
+    if (!JS_IsUndefined(input) && !JS_IsNull(input)) {
+        input_bytes = JS_GetUint8Array(ctx, &input_len, input);
+
+        if (!input_bytes) {
+            return JS_EXCEPTION;
+        }
     }
 
-    uv_loop_init(&s->loop);
+    int r = uv_loop_init(&s->loop);
 
-    JSValue stdio_list = JS_GetPropertyStr(ctx, argv[0], "stdio");
+    if (r != 0) {
+        return t2_throw_uv(ctx, r, "spawnSync", strings.file);
+    }
 
     for (int i = 0; i < 3; i++) {
-        JSValue item = JS_GetPropertyUint32(ctx, stdio_list, i);
+        T2_LOCAL(item, ctx, JS_GetPropertyUint32(ctx, stdio_list, i));
 
         s->pipes[i].owner = s;
 
@@ -816,11 +773,7 @@ static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JS
         } else {
             stdio[i].flags = UV_IGNORE;
         }
-
-        JS_FreeValue(ctx, item);
     }
-
-    JS_FreeValue(ctx, stdio_list);
 
     options.stdio = stdio;
     options.stdio_count = 3;
@@ -829,7 +782,7 @@ static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JS
     s->proc.data = s;
     s->exit_status = -1;
 
-    int r = uv_spawn(&s->loop, &s->proc, &options);
+    r = uv_spawn(&s->loop, &s->proc, &options);
     int pid = 0;
 
     s->proc_open = 1;
@@ -870,16 +823,13 @@ static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JS
             uv_timer_init(&s->loop, &s->timer);
             s->timer.data = s;
             s->timer_open = 1;
-            uv_timer_start(&s->timer, t2_sync_timer_cb, (uint64_t) timeout, 0);
+            uv_timer_start(&s->timer, t2_sync_timer_cb, timeout < INT32_MAX ? (uint64_t) timeout : INT32_MAX, 0);
         }
     }
 
     /* Everything else in the program stands still here, by design. */
     uv_run(&s->loop, UV_RUN_DEFAULT);
     uv_loop_close(&s->loop);
-
-    JS_FreeValue(ctx, input);
-    t2_spawn_strings_free(ctx, &strings);
 
     JSValue result = JS_NewObject(ctx);
 
@@ -895,10 +845,7 @@ static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JS
                                              s->pipes[i].len);
 
         JS_SetPropertyStr(ctx, result, i == 1 ? "stdout" : "stderr", bytes);
-        free(s->pipes[i].buf);
     }
-
-    free(s);
 
     return result;
 }

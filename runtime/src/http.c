@@ -28,14 +28,15 @@
 #include <string.h>
 #include <uv.h>
 
-#define T2_COUNTOF(x) (sizeof(x) / sizeof((x)[0]))
-
 /* More header fields than this are handed to JS in batches. */
 #define T2_HTTP_MAX_FIELDS 32
 #define T2_HTTP_MAX_CHUNK_EXTENSIONS 16384
 
 /* Text kept between messages rather than freed. Ordinary headers fit. */
 #define T2_HTTP_KEEP_TEXT 2048
+
+/* The most text one message's headers may come to, whatever JS allows. */
+#define T2_HTTP_MAX_TEXT ((size_t) 64 * 1024 * 1024)
 
 enum {
     T2_ON_MESSAGE_BEGIN,
@@ -105,6 +106,17 @@ static int t2_http_threw(t2_http_t *s) {
 }
 
 static int t2_text_append(t2_http_t *s, t2_text_t *text, const char *at, size_t length) {
+    if (length == 0) {
+        return 0; /* llhttp does report empty spans */
+    }
+
+    /* Offsets and lengths are 32 bits, and so is size_t on the board. Nothing
+     * gets near this while there is a limit on headers, but the limit is JS's
+     * to set. */
+    if (length > T2_HTTP_MAX_TEXT - s->text_len) {
+        return t2_http_fail(s, "HPE_HEADER_OVERFLOW:Header overflow");
+    }
+
     if (s->text_len + length > s->text_cap) {
         size_t cap = s->text_cap ? s->text_cap : 512;
 
@@ -158,7 +170,7 @@ static JSValue t2_text_to_js(t2_http_t *s, t2_text_t text) {
         return JS_NewStringLen(s->ctx, (const char *) bytes, text.length);
     }
 
-    uint16_t *wide = js_malloc(s->ctx, text.length * sizeof(*wide));
+    T2_ARRAY(uint16_t, wide, s->ctx, text.length);
 
     if (!wide) {
         return JS_EXCEPTION;
@@ -168,11 +180,7 @@ static JSValue t2_text_to_js(t2_http_t *s, t2_text_t text) {
         wide[i] = bytes[i];
     }
 
-    JSValue str = JS_NewStringUTF16(s->ctx, wide, text.length);
-
-    js_free(s->ctx, wide);
-
-    return str;
+    return JS_NewStringUTF16(s->ctx, wide, text.length);
 }
 
 static t2_text_t t2_text_trim(t2_http_t *s, t2_text_t text) {
@@ -194,8 +202,8 @@ static JSValue t2_http_headers(t2_http_t *s) {
     JSValue headers = JS_NewArray(s->ctx);
 
     for (unsigned i = 0; i < s->num_values && !JS_IsException(headers); i++) {
-        JSValue name = t2_text_to_js(s, s->fields[i]);
-        JSValue value = t2_text_to_js(s, t2_text_trim(s, s->values[i]));
+        T2_LOCAL(name, s->ctx, t2_text_to_js(s, s->fields[i]));
+        T2_LOCAL(value, s->ctx, t2_text_to_js(s, t2_text_trim(s, s->values[i])));
 
         /* Setting frees the value even when it fails. */
         if (JS_IsException(name) || JS_IsException(value) ||
@@ -204,9 +212,6 @@ static JSValue t2_http_headers(t2_http_t *s) {
             JS_FreeValue(s->ctx, headers);
             headers = JS_EXCEPTION;
         }
-
-        JS_FreeValue(s->ctx, name);
-        JS_FreeValue(s->ctx, value);
     }
 
     return headers;
@@ -227,21 +232,17 @@ static int t2_http_call(t2_http_t *s, uint32_t slot, int argc, JSValue *argv, in
     }
 
     if (rv == 0) {
-        JSValue func = JS_GetPropertyUint32(ctx, s->self, slot);
+        T2_LOCAL(func, ctx, JS_GetPropertyUint32(ctx, s->self, slot));
 
         if (JS_IsException(func)) {
             rv = t2_http_threw(s);
         } else if (JS_IsFunction(ctx, func)) {
-            JSValue ret = JS_Call(ctx, func, s->self, argc, argv);
+            T2_LOCAL(ret, ctx, JS_Call(ctx, func, s->self, argc, argv));
 
             if (JS_IsException(ret) || (result && JS_ToInt32(ctx, result, ret))) {
                 rv = t2_http_threw(s);
             }
-
-            JS_FreeValue(ctx, ret);
         }
-
-        JS_FreeValue(ctx, func);
     }
 
     for (int i = 0; i < argc; i++) {
@@ -277,7 +278,7 @@ static int t2_http_count_pair(t2_http_t *s) {
     /* Set by the server after initialize(), so it is asked for at the first
      * header of each message. */
     if (s->max_header_pairs < 0) {
-        JSValue limit = JS_GetPropertyStr(s->ctx, s->self, "maxHeaderPairs");
+        T2_LOCAL(limit, s->ctx, JS_GetPropertyStr(s->ctx, s->self, "maxHeaderPairs"));
         int64_t value = 0;
 
         if (JS_IsException(limit)) {
@@ -288,7 +289,6 @@ static int t2_http_count_pair(t2_http_t *s) {
             JS_ToInt64(s->ctx, &value, limit);
         }
 
-        JS_FreeValue(s->ctx, limit);
         s->max_header_pairs = value > 0 ? value : 0;
     }
 
@@ -303,10 +303,9 @@ static int t2_http_count_pair(t2_http_t *s) {
 
 /* --- llhttp callbacks ------------------------------------------------------ */
 
-/* A callback can run JS that calls execute() on this same parser. If that
- * nested call stops in the middle of a span, llhttp is left pointing into its
- * buffer, which is gone by the time the outer call reports the span. Text is
- * only ever taken from the buffer now being parsed. */
+/* Text is only ever taken from the buffer now being parsed. llhttp keeps a
+ * pointer to where a span began, and t2_http_run_inside() is what keeps it
+ * pointing into this one. This is the check that it did. */
 static int t2_http_span(t2_http_t *s, const char *at, size_t length) {
     uintptr_t begin = (uintptr_t) s->data;
     uintptr_t pos = (uintptr_t) at;
@@ -400,6 +399,12 @@ static int t2_http_on_header_value(llhttp_t *p, const char *at, size_t length) {
 
     if (rv) {
         return rv;
+    }
+
+    /* A value with no field to belong to, which nothing should produce. The
+     * subtractions below count on it. */
+    if (s->num_fields == 0) {
+        return t2_http_fail(s, "HPE_REENTRANT_EXECUTE:Parser re-entered in the middle of a header");
     }
 
     if (s->num_values != s->num_fields) {
@@ -599,6 +604,16 @@ static JSValue t2_http_initialize(JSContext *ctx, JSValue this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
+static JSValue t2_http_failure(JSContext *ctx, size_t taken, JSValue code, JSValue reason) {
+    JSValue failure = JS_NewObject(ctx);
+
+    JS_SetPropertyStr(ctx, failure, "bytesParsed", JS_NewInt64(ctx, taken));
+    JS_SetPropertyStr(ctx, failure, "code", code);
+    JS_SetPropertyStr(ctx, failure, "reason", reason);
+
+    return failure;
+}
+
 /* Runs the parser over a buffer, or to the end of the connection when there is
  * none. Answers with the number of bytes taken, which falls short of the length
  * only when the connection has been upgraded, or with { bytesParsed, code,
@@ -643,14 +658,46 @@ static JSValue t2_http_run(JSContext *ctx, JSValue this_val, t2_http_t *s, const
 
     const char *reason = llhttp_get_error_reason(&s->parser);
     const char *colon = err == HPE_USER && reason ? strchr(reason, ':') : NULL;
-    JSValue failure = JS_NewObject(ctx);
 
-    JS_SetPropertyStr(ctx, failure, "bytesParsed", JS_NewInt64(ctx, taken));
-    JS_SetPropertyStr(ctx, failure, "code",
-                      colon ? JS_NewStringLen(ctx, reason, colon - reason) : JS_NewString(ctx, llhttp_errno_name(err)));
-    JS_SetPropertyStr(ctx, failure, "reason", JS_NewString(ctx, colon ? colon + 1 : reason ? reason : ""));
+    return t2_http_failure(
+        ctx, taken, colon ? JS_NewStringLen(ctx, reason, colon - reason) : JS_NewString(ctx, llhttp_errno_name(err)),
+        JS_NewString(ctx, colon ? colon + 1 : reason ? reason : ""));
+}
 
-    return failure;
+/* execute() from inside one of the parser's own callbacks. It happens: a socket
+ * made of streams can be pushed the response while the 100 Continue before it is
+ * being announced.
+ *
+ * llhttp keeps its place in the struct and goes on from there when a callback
+ * returns, so a second parse on the same struct moves it, and it then reads past
+ * the end of the word it was matching. The parse under way is therefore put
+ * aside whole, and these bytes are read as messages of their own. They have to be
+ * complete ones, since there is nowhere to keep half of one. */
+static JSValue t2_http_run_inside(JSContext *ctx, JSValue this_val, t2_http_t *s, const char *data, size_t length) {
+    t2_http_t outer = *s;
+
+    llhttp_reset(&s->parser);
+    s->data = NULL;
+    s->text = NULL;
+    s->text_cap = 0;
+    s->message_start = 0;
+    t2_text_reset(s);
+
+    JSValue result = t2_http_run(ctx, this_val, s, data, length);
+    bool unfinished = JS_IsNumber(result) && s->message_start != 0;
+
+    js_free(ctx, s->text);
+    outer.released = s->released;
+    *s = outer;
+
+    if (unfinished) {
+        JS_FreeValue(ctx, result);
+
+        return t2_http_failure(ctx, 0, JS_NewString(ctx, "HPE_REENTRANT_EXECUTE"),
+                               JS_NewString(ctx, "Parser re-entered with part of a message"));
+    }
+
+    return result;
 }
 
 static JSValue t2_http_execute(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -667,7 +714,19 @@ static JSValue t2_http_execute(JSContext *ctx, JSValue this_val, int argc, JSVal
         return JS_EXCEPTION;
     }
 
-    return t2_http_run(ctx, this_val, s, (const char *) data, length);
+    /* The callbacks run JS, and what they run was handed pieces of this buffer. */
+    t2_pin_t pin = { 0 };
+
+    if (t2_pin_bytes(ctx, &pin, argv[0])) {
+        return JS_EXCEPTION;
+    }
+
+    JSValue result = s->data ? t2_http_run_inside(ctx, this_val, s, (const char *) data, length)
+                             : t2_http_run(ctx, this_val, s, (const char *) data, length);
+
+    t2_unpin(ctx, &pin);
+
+    return result;
 }
 
 static JSValue t2_http_finish(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -760,17 +819,15 @@ static void t2_http_finalizer(JSRuntime *rt, JSValue val) {
 static JSClassDef t2_http_class = { "HTTPParser", .finalizer = t2_http_finalizer };
 
 static JSValue t2_http_new(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    JSValue obj = JS_NewObjectClass(ctx, t2_http_class_id);
+    T2_LOCAL(obj, ctx, JS_NewObjectClass(ctx, t2_http_class_id));
 
     if (JS_IsException(obj)) {
-        return obj;
+        return JS_EXCEPTION;
     }
 
     t2_http_t *s = js_mallocz(ctx, sizeof(*s));
 
     if (!s) {
-        JS_FreeValue(ctx, obj);
-
         return JS_EXCEPTION;
     }
 
@@ -779,7 +836,7 @@ static JSValue t2_http_new(JSContext *ctx, JSValue this_val, int argc, JSValue *
     llhttp_init(&s->parser, HTTP_REQUEST, &t2_http_settings);
     JS_SetOpaque(obj, s);
 
-    return obj;
+    return JS_DupValue(ctx, obj);
 }
 
 void t2_register_http(JSContext *ctx, JSValue natives) {

@@ -1,0 +1,6 @@
+0000000000
+GET /chat HTTP/1.1
+Connection: Upgrade
+Upgrade: websocket
+
+Åhello

@@ -9,7 +9,7 @@ name: deps-police
 
 on:
   push:
-    branches: [master]
+    branches: [master, runtime-bootstrap]
   pull_request:
   workflow_dispatch:
 

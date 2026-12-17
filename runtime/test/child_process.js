@@ -356,7 +356,76 @@ async function signals() {
     process.on('SIGUSR1', () => {});
 }
 
-main().then(signals).then(() => {
+// The shell is what exec() stops. What the shell was running carries on, still
+// holding the pipes, and the callback must not wait for it.
+async function givingUp() {
+    const started = Date.now();
+    const orphaning = 'echo started; sleep 4; echo finished';
+    const run = options => new Promise(resolve => {
+        const child = cp.exec(orphaning, options, (err, stdout) => resolve({ err, stdout, took: Date.now() - started }));
+
+        options.started?.(child);
+    });
+
+    const controller = new AbortController();
+    const [timedOut, tooMuch, aborted] = await Promise.all([
+        run({ timeout: 500 }),
+        run({ maxBuffer: 3 }),
+        run({
+            signal: controller.signal,
+            started: child => child.stdout.once('data', () => controller.abort())
+        })
+    ]);
+
+    eq(timedOut.took < 3500, true, 'exec gives up when the timeout does, not when the orphan does');
+    eq(timedOut.err.killed, true, 'and says it killed it');
+    eq(timedOut.err.signal, 'SIGTERM', 'and how');
+    eq(timedOut.stdout.includes('finished'), false, 'without what came later');
+    eq(tooMuch.took < 3500, true, 'so does going over maxBuffer');
+    eq(tooMuch.err.code, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', 'which has its own code');
+    eq(aborted.took < 3500, true, 'and aborting');
+    eq(aborted.err.name, 'AbortError', 'which has its own name');
+}
+
+// A program started with its standard descriptors closed. Without care the next
+// thing it opens is number 1, and console.log() writes into it.
+async function closedDescriptors() {
+    const script = `
+        const fs = require('fs');
+        const opened = fs.openSync(process.argv[1], 'w');
+
+        console.log('for stdout');
+        console.error('for stderr');
+        // /dev/null, or whatever the shell left open. Not the event loop's own.
+        const ours = [0, 1, 2].every(fd => {
+            const stat = fs.fstatSync(fd);
+
+            return stat.isCharacterDevice() || stat.isFIFO() || stat.isSocket();
+        });
+
+        fs.writeSync(opened, 'for the file ' + ours);
+    `;
+    const file = require('path').join(require('os').tmpdir(), `t2-closed-${process.pid}`);
+
+    const ways = ['1>&-', '2>&-'];
+
+    // Started through binfmt_misc, qemu is handed this binary as an open file,
+    // and with nothing else open that is number 0.
+    if (process.env.T2_TEST_EMULATED !== '1') {
+        ways.push('0<&- 1>&- 2>&-');
+    }
+
+    for (const closed of ways) {
+        const child = cp.spawn('/bin/sh', ['-c', `"$0" -e "$1" "$2" ${closed}`, process.execPath, script, file]);
+
+        eq((await once(child, 'close'))[0], 0, `runs with ${closed}`);
+        eq(require('fs').readFileSync(file, 'utf8'), 'for the file true', `and a file is only what was written to it, with ${closed}`);
+    }
+
+    require('fs').unlinkSync(file);
+}
+
+main().then(givingUp).then(closedDescriptors).then(signals).then(() => {
     console.log(fail === 0 ? 'CHILD_PROCESS: all pass' : `CHILD_PROCESS: ${fail} FAILURES`);
     process.exitCode = fail === 0 ? 0 : 1;
 }, err => {

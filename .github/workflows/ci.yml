@@ -1,4 +1,5 @@
-# Runtime CI — host build, offline mipsel cross-build, QEMU smoke, size gate.
+# Runtime CI — host build, memory checks and fuzzing, offline mipsel cross-build,
+# QEMU smoke, size gate.
 #
 # Jobs guard on what has actually landed (txiki fork submodule, pinned SDK), so
 # this workflow is green during scaffolding and each gate arms itself as the
@@ -10,11 +11,11 @@ name: ci
 
 on:
   push:
-    branches: [master]
+    branches: [master, runtime-bootstrap]
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: '17 6 * * *'   # nightly: full QEMU test262 numerics slice
+    - cron: '17 6 * * *'   # nightly: full QEMU test262 numerics slice, longer fuzzing
 
 env:
   SIZE_BUDGET_HARD_KB: 8192   # stripped mipsel binary: hard fail above 8 MB
@@ -48,6 +49,46 @@ jobs:
       - name: Test (host)
         if: steps.guard.outputs.present == 'true'
         run: runtime/test/run.sh build/host/node
+
+  runtime-sanitized:
+    name: runtime memory checks (ASan, UBSan, leaks) + HTTP parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: Rules for our C (runtime/docs/c-rules.md)
+        run: python3 scripts/c-check.py
+      - name: Build (debug, sanitized; checks that our own sources are covered)
+        run: runtime/scripts/build-sanitized.sh build/sanitized
+      - name: Fetch era-package corpus
+        run: runtime/test/corpus/fetch.sh
+      - name: Suites
+        run: runtime/test/run.sh build/sanitized/node
+      - name: Misuse of the native layer, in other orders
+        run: |
+          for seed in $(seq 1 10) "$GITHUB_RUN_NUMBER"; do
+            echo "T2_SEED=$seed"
+            T2_SEED=$seed build/sanitized/node runtime/test/native.js
+          done
+      - name: Fuzz the HTTP parser
+        # Two minutes looks for what the change broke. The nightly run looks for
+        # what nobody has found yet.
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'schedule' && '1500' || '120' }}
+        run: |
+          cmake --build build/sanitized --target t2-fuzz-http -j"$(nproc)"
+          mkdir -p build/fuzz && cd build/fuzz
+          ../sanitized/fuzz-http ../../runtime/test/fuzz/corpus/http
+          ../sanitized/fuzz-http -seconds="$SECONDS_EACH" ../../runtime/test/fuzz/corpus/http
+      - name: What the fuzzer found
+        if: failure()
+        run: |
+          for f in build/fuzz/crash-*; do
+            [ -f "$f" ] || continue
+            echo "$f — base64 -d > crash, then FUZZ_VERBOSE=1 build/sanitized/fuzz-http crash"
+            base64 "$f"
+          done
 
   runtime-cross:
     name: runtime cross-build (mipsel_24kc, offline) + QEMU smoke + size gate

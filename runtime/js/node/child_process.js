@@ -689,7 +689,16 @@ function execFile(file, args, options, callback) {
         callback(failure, stdout, stderr);
     };
 
+    // The shell dies of the signal and what it was running may not, and that
+    // still has the other end of these. Waiting for it to finish is what the
+    // timeout was there to prevent.
+    const hangUp = () => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+    };
+
     const kill = () => {
+        hangUp();
         killed = true;
 
         try {
@@ -751,6 +760,7 @@ function execFile(file, args, options, callback) {
         // A spawn that never started still reports through 'close'; anything
         // else that errors has to be finished here.
         if (child.pid !== undefined) {
+            hangUp();
             finish(null, null);
         }
     });

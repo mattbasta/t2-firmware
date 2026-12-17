@@ -7,6 +7,8 @@
 #ifndef T2_H
 #define T2_H
 
+#include "own.h"
+
 #include <quickjs.h>
 
 /* Installs the native primitives the JS bootstrap needs, as a null-prototype

@@ -36,8 +36,6 @@
 #include <sys/socket.h>
 #include <uv.h>
 
-#define T2_COUNTOF(x) (sizeof(x) / sizeof((x)[0]))
-
 /* Hands a js_malloc'd buffer to a Uint8Array and lets the engine own it from
  * there. txiki has the same three lines, but on its internal utils header. */
 static void *t2_buf_realloc(JSRuntime *rt, void *opaque, void *ptr, size_t size) {
@@ -72,33 +70,29 @@ typedef struct {
     char *read_buf;
 } t2_handle_t;
 
+/* What is waiting on one call to libuv. Freed by its callback, or by the
+ * function that made it if libuv never took it; t2_req_free() either way. */
 typedef struct {
-    uv_connect_t req;
+    union {
+        uv_req_t any;
+        uv_connect_t connect;
+        uv_shutdown_t shutdown;
+        uv_getaddrinfo_t lookup;
+    } req;
     JSContext *ctx;
     JSValue callback;
-} t2_connect_req_t;
+} t2_req_t;
 
 typedef struct {
     uv_write_t req;
     JSContext *ctx;
     JSValue callback;
-    /* The buffers being written, held so the GC cannot move or free them while
-     * libuv is reading out of them. */
-    JSValue buffers;
     uv_buf_t *bufs;
+    /* One per buffer. The list is ours rather than the array JS passed, which
+     * JS can empty while the write is still going. */
+    t2_pin_t *pins;
+    uint32_t count;
 } t2_write_req_t;
-
-typedef struct {
-    uv_shutdown_t req;
-    JSContext *ctx;
-    JSValue callback;
-} t2_shutdown_req_t;
-
-typedef struct {
-    uv_getaddrinfo_t req;
-    JSContext *ctx;
-    JSValue callback;
-} t2_lookup_req_t;
 
 static JSClassID t2_handle_class_id;
 
@@ -106,30 +100,64 @@ static uv_loop_t *t2_net_loop(JSContext *ctx) {
     return TJS_GetLoop(TJS_GetRuntime(ctx));
 }
 
-/* A callback reaching JS from inside a loop callback has nowhere to throw.
- * net.js wraps everything it installs, so this is a last resort. */
-static void t2_net_call(JSContext *ctx, JSValue func, int argc, JSValue *argv) {
-    if (!JS_IsFunction(ctx, func)) {
-        return;
+static t2_req_t *t2_req_new(JSContext *ctx, JSValue callback) {
+    t2_req_t *r = js_mallocz(ctx, sizeof(*r));
+
+    if (r) {
+        r->ctx = ctx;
+        r->callback = JS_DupValue(ctx, callback);
     }
 
-    JSValue ret = JS_Call(ctx, func, JS_UNDEFINED, argc, argv);
+    return r;
+}
 
-    if (JS_IsException(ret)) {
-        t2_report_exception(ctx, "a net callback");
-    }
+static void t2_req_free(t2_req_t *r) {
+    JS_FreeValue(r->ctx, r->callback);
+    js_free(r->ctx, r);
+}
 
-    JS_FreeValue(ctx, ret);
+/* Completes a request whose callback takes (err | null), and frees it. */
+static void t2_req_done(t2_req_t *r, int status, const char *syscall) {
+    JSValue arg = status < 0 ? t2_new_uv_error(r->ctx, status, syscall, NULL, NULL) : JS_NULL;
+
+    t2_call(r->ctx, r->callback, 1, &arg, "a net callback");
+    t2_req_free(r);
 }
 
 static t2_handle_t *t2_handle_of(JSContext *ctx, JSValue value) {
     return JS_GetOpaque2(ctx, value, t2_handle_class_id);
 }
 
+/* For the calls that start something. libuv asserts, or worse opens a second
+ * descriptor, when one of these reaches a handle that is closing, and JS can
+ * hold on to a handle for as long as it likes after that. */
+static t2_handle_t *t2_handle_open_of(JSContext *ctx, JSValue value, const char *syscall) {
+    t2_handle_t *s = t2_handle_of(ctx, value);
+
+    if (!s) {
+        return NULL;
+    }
+
+    if (uv_is_closing(&s->h.handle)) {
+        t2_throw_uv(ctx, UV_EBADF, syscall, NULL);
+
+        return NULL;
+    }
+
+    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
+    if (s->type == T2_HANDLE_TTY) {
+        t2_throw_uv(ctx, UV_ENOTSUP, syscall, NULL);
+
+        return NULL;
+    }
+
+    return s;
+}
+
 uv_stream_t *t2_net_stream_of(JSValue value) {
     t2_handle_t *s = JS_GetOpaque(value, t2_handle_class_id);
 
-    return s ? &s->h.stream : NULL;
+    return s && !uv_is_closing(&s->h.handle) ? &s->h.stream : NULL;
 }
 
 /* --- lifetime -------------------------------------------------------------- */
@@ -149,18 +177,13 @@ static void t2_handle_close_cb(uv_handle_t *handle) {
         return;
     }
 
-    JSValue on_close = s->on_close;
+    T2_LOCAL(on_close, ctx, t2_take(&s->on_close));
 
-    s->on_close = JS_UNDEFINED;
-    t2_net_call(ctx, on_close, 0, NULL);
-    JS_FreeValue(ctx, on_close);
+    t2_call(ctx, on_close, 0, NULL, "a net callback");
 
     /* Releasing the self-reference can run the finalizer immediately, so
      * nothing may touch `s` after this line. */
-    JSValue self = s->self;
-
-    s->self = JS_UNDEFINED;
-    JS_FreeValue(ctx, self);
+    JS_FreeValue(ctx, t2_take(&s->self));
 }
 
 /* At exit: close the handle without telling JS, which has stopped listening. */
@@ -169,8 +192,7 @@ static void t2_handle_teardown(t2_live_t *live) {
 
     t2_live_remove(&s->live);
 
-    JS_FreeValue(s->ctx, s->on_close);
-    s->on_close = JS_UNDEFINED;
+    JS_FreeValue(s->ctx, t2_take(&s->on_close));
 
     if (!uv_is_closing(&s->h.handle)) {
         uv_close(&s->h.handle, t2_handle_close_cb);
@@ -228,17 +250,15 @@ static JSValue t2_handle_new(JSContext *ctx, int type) {
 }
 
 static JSValue t2_handle_new_fd(JSContext *ctx, int type, int fd) {
-    JSValue obj = JS_NewObjectClass(ctx, t2_handle_class_id);
+    T2_LOCAL(obj, ctx, JS_NewObjectClass(ctx, t2_handle_class_id));
 
     if (JS_IsException(obj)) {
-        return obj;
+        return JS_EXCEPTION;
     }
 
     t2_handle_t *s = js_mallocz(ctx, sizeof(*s));
 
     if (!s) {
-        JS_FreeValue(ctx, obj);
-
         return JS_ThrowOutOfMemory(ctx);
     }
 
@@ -253,8 +273,7 @@ static JSValue t2_handle_new_fd(JSContext *ctx, int type, int fd) {
                                     : uv_tty_init(t2_net_loop(ctx), &s->h.tty, fd, 0);
 
     if (r != 0) {
-        js_free(ctx, s);
-        JS_FreeValue(ctx, obj);
+        js_free(ctx, s); /* not the object's yet */
 
         return t2_throw_uv(ctx, r, "socket", NULL);
     }
@@ -267,7 +286,7 @@ static JSValue t2_handle_new_fd(JSContext *ctx, int type, int fd) {
     s->live.teardown = t2_handle_teardown;
     t2_live_add(&s->live);
 
-    return obj;
+    return JS_DupValue(ctx, obj);
 }
 
 static JSValue t2_new_pipe(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -348,15 +367,13 @@ static JSValue t2_handle_close(JSContext *ctx, JSValue this_val, int argc, JSVal
         if (!s->closed && JS_IsUndefined(s->on_close)) {
             s->on_close = JS_DupValue(ctx, argv[0]);
         } else {
-            t2_net_call(ctx, argv[0], 0, NULL);
+            t2_call(ctx, argv[0], 0, NULL, "a net callback");
         }
 
         return JS_UNDEFINED;
     }
 
-    JS_FreeValue(ctx, s->on_close);
-    s->on_close = JS_DupValue(ctx, argv[0]);
-
+    t2_set(ctx, &s->on_close, argv[0]);
     uv_close(&s->h.handle, t2_handle_close_cb);
 
     return JS_UNDEFINED;
@@ -431,10 +448,7 @@ static void t2_read_cb(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) 
         s->read_buf = NULL;
     }
 
-    t2_net_call(ctx, s->on_read, 2, args);
-
-    JS_FreeValue(ctx, args[0]);
-    JS_FreeValue(ctx, args[1]);
+    t2_call(ctx, s->on_read, 2, args, "a net callback");
 }
 
 static JSValue t2_handle_start_read(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -448,8 +462,8 @@ static JSValue t2_handle_start_read(JSContext *ctx, JSValue this_val, int argc, 
         return JS_UNDEFINED;
     }
 
-    JS_FreeValue(ctx, s->on_read);
-    s->on_read = JS_DupValue(ctx, argv[0]);
+    /* Very likely from inside the callback being replaced. */
+    t2_set(ctx, &s->on_read, argv[0]);
 
     int r = uv_read_start(&s->h.stream, t2_alloc_cb, t2_read_cb);
 
@@ -481,18 +495,29 @@ static JSValue t2_handle_stop_read(JSContext *ctx, JSValue this_val, int argc, J
 
 /* --- writing --------------------------------------------------------------- */
 
+static void t2_write_req_free(t2_write_req_t *wr) {
+    for (uint32_t i = 0; wr->pins && i < wr->count; i++) {
+        t2_unpin(wr->ctx, &wr->pins[i]);
+    }
+
+    JS_FreeValue(wr->ctx, wr->callback);
+    js_free(wr->ctx, wr->pins);
+    js_free(wr->ctx, wr->bufs);
+    js_free(wr->ctx, wr);
+}
+
 static void t2_write_cb(uv_write_t *req, int status) {
     t2_write_req_t *wr = (t2_write_req_t *) req;
     JSContext *ctx = wr->ctx;
     JSValue arg = status < 0 ? t2_new_uv_error(ctx, status, "write", NULL, NULL) : JS_NULL;
 
-    t2_net_call(ctx, wr->callback, 1, &arg);
+    /* libuv has finished with the memory; the callback may do as it likes. */
+    for (uint32_t i = 0; i < wr->count; i++) {
+        t2_unpin(ctx, &wr->pins[i]);
+    }
 
-    JS_FreeValue(ctx, arg);
-    JS_FreeValue(ctx, wr->callback);
-    JS_FreeValue(ctx, wr->buffers);
-    js_free(ctx, wr->bufs);
-    js_free(ctx, wr);
+    t2_call(ctx, wr->callback, 1, &arg, "a net callback");
+    t2_write_req_free(wr);
 }
 
 /* write(buffers, callback)
@@ -519,62 +544,59 @@ static JSValue t2_handle_write(JSContext *ctx, JSValue this_val, int argc, JSVal
     }
 
     uint32_t count;
-    JSValue length = JS_GetPropertyStr(ctx, argv[0], "length");
+    T2_LOCAL(length, ctx, JS_GetPropertyStr(ctx, argv[0], "length"));
 
     if (JS_ToUint32(ctx, &count, length)) {
-        JS_FreeValue(ctx, length);
-
         return JS_EXCEPTION;
     }
 
-    JS_FreeValue(ctx, length);
+    JSValue none = JS_NULL;
 
     if (count == 0) {
-        JSValue none = JS_NULL;
-
-        t2_net_call(ctx, argv[1], 1, &none);
+        t2_call(ctx, argv[1], 1, &none, "a net callback");
 
         return JS_UNDEFINED;
     }
 
-    uv_buf_t *bufs = js_malloc(ctx, sizeof(*bufs) * count);
+    /* Collected before any pointer is taken: reading an element can run JS. */
+    T2_ARRAY(t2_pin_t, pins, ctx, count);
+    T2_ARRAY(uv_buf_t, bufs, ctx, count);
 
-    if (!bufs) {
+    if (!pins || !bufs) {
         return JS_EXCEPTION;
     }
 
-    for (uint32_t i = 0; i < count; i++) {
-        JSValue item = JS_GetPropertyUint32(ctx, argv[0], i);
+    size_t total = 0;
+    uint32_t pinned = 0;
+
+    for (; pinned < count; pinned++) {
+        T2_LOCAL(item, ctx, JS_GetPropertyUint32(ctx, argv[0], pinned));
         size_t len;
         uint8_t *bytes = JS_GetUint8Array(ctx, &len, item);
 
-        JS_FreeValue(ctx, item);
-
-        if (!bytes) {
-            js_free(ctx, bufs);
-
-            return JS_EXCEPTION;
+        if (!bytes || t2_pin_bytes(ctx, &pins[pinned], item)) {
+            break;
         }
 
-        bufs[i] = uv_buf_init((char *) bytes, len);
+        bufs[pinned] = uv_buf_init((char *) bytes, len);
+        total += len;
     }
 
     /* Try to get it out without touching the loop at all. */
-    int r = uv_try_write(&s->h.stream, bufs, count);
-    size_t total = 0;
+    int r = pinned == count ? uv_try_write(&s->h.stream, bufs, count) : UV_EINVAL;
 
-    for (uint32_t i = 0; i < count; i++) {
-        total += bufs[i].len;
-    }
+    if (pinned < count || (r >= 0 && (size_t) r == total)) {
+        for (uint32_t i = 0; i < pinned; i++) {
+            t2_unpin(ctx, &pins[i]);
+        }
 
-    if (r >= 0 && (size_t) r == total) {
-        js_free(ctx, bufs);
+        if (pinned < count) {
+            return JS_EXCEPTION;
+        }
 
         /* Synchronous completion. Writable's onwrite notices it finished inline
          * and defers the rest through nextTick, so this cannot re-enter. */
-        JSValue none = JS_NULL;
-
-        t2_net_call(ctx, argv[1], 1, &none);
+        t2_call(ctx, argv[1], 1, &none, "a net callback");
 
         return JS_UNDEFINED;
     }
@@ -595,23 +617,25 @@ static JSValue t2_handle_write(JSContext *ctx, JSValue this_val, int argc, JSVal
     t2_write_req_t *wr = js_mallocz(ctx, sizeof(*wr));
 
     if (!wr) {
-        js_free(ctx, bufs);
+        for (uint32_t i = 0; i < count; i++) {
+            t2_unpin(ctx, &pins[i]);
+        }
 
         return JS_EXCEPTION;
     }
 
     wr->ctx = ctx;
     wr->callback = JS_DupValue(ctx, argv[1]);
-    wr->buffers = JS_DupValue(ctx, argv[0]);
+    wr->pins = pins;
     wr->bufs = bufs;
+    wr->count = count;
+    T2_KEEP(pins);
+    T2_KEEP(bufs);
 
     r = uv_write(&wr->req, &s->h.stream, bufs, count, t2_write_cb);
 
     if (r != 0) {
-        JS_FreeValue(ctx, wr->callback);
-        JS_FreeValue(ctx, wr->buffers);
-        js_free(ctx, bufs);
-        js_free(ctx, wr);
+        t2_write_req_free(wr);
 
         return t2_throw_uv(ctx, r, "write", NULL);
     }
@@ -620,38 +644,21 @@ static JSValue t2_handle_write(JSContext *ctx, JSValue this_val, int argc, JSVal
 }
 
 static void t2_shutdown_cb(uv_shutdown_t *req, int status) {
-    t2_shutdown_req_t *sr = (t2_shutdown_req_t *) req;
-    JSContext *ctx = sr->ctx;
-    JSValue arg = status < 0 ? t2_new_uv_error(ctx, status, "shutdown", NULL, NULL) : JS_NULL;
-
-    t2_net_call(ctx, sr->callback, 1, &arg);
-
-    JS_FreeValue(ctx, arg);
-    JS_FreeValue(ctx, sr->callback);
-    js_free(ctx, sr);
+    t2_req_done((t2_req_t *) req, status, "shutdown");
 }
 
 static JSValue t2_handle_shutdown(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     t2_handle_t *s = t2_handle_of(ctx, this_val);
+    t2_req_t *req = s ? t2_req_new(ctx, argv[0]) : NULL;
 
-    if (!s) {
+    if (!req) {
         return JS_EXCEPTION;
     }
 
-    t2_shutdown_req_t *sr = js_mallocz(ctx, sizeof(*sr));
-
-    if (!sr) {
-        return JS_EXCEPTION;
-    }
-
-    sr->ctx = ctx;
-    sr->callback = JS_DupValue(ctx, argv[0]);
-
-    int r = uv_shutdown(&sr->req, &s->h.stream, t2_shutdown_cb);
+    int r = uv_shutdown(&req->req.shutdown, &s->h.stream, t2_shutdown_cb);
 
     if (r != 0) {
-        JS_FreeValue(ctx, sr->callback);
-        js_free(ctx, sr);
+        t2_req_free(req);
 
         return t2_throw_uv(ctx, r, "shutdown", NULL);
     }
@@ -659,83 +666,57 @@ static JSValue t2_handle_shutdown(JSContext *ctx, JSValue this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
+/* --- addresses ------------------------------------------------------------- */
+
+static int t2_parse_address(const char *host, int32_t port, struct sockaddr_storage *addr) {
+    int r = uv_ip4_addr(host, port, (struct sockaddr_in *) addr);
+
+    return r == 0 ? 0 : uv_ip6_addr(host, port, (struct sockaddr_in6 *) addr);
+}
+
 /* --- connecting ------------------------------------------------------------ */
 
 static void t2_connect_cb(uv_connect_t *req, int status) {
-    t2_connect_req_t *cr = (t2_connect_req_t *) req;
-    JSContext *ctx = cr->ctx;
-    JSValue arg = status < 0 ? t2_new_uv_error(ctx, status, "connect", NULL, NULL) : JS_NULL;
-
-    t2_net_call(ctx, cr->callback, 1, &arg);
-
-    JS_FreeValue(ctx, arg);
-    JS_FreeValue(ctx, cr->callback);
-    js_free(ctx, cr);
+    t2_req_done((t2_req_t *) req, status, "connect");
 }
 
 /* connect(pathOrHost, port, callback) — port is ignored for a pipe. */
 static JSValue t2_handle_connect(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    t2_handle_t *s = t2_handle_of(ctx, this_val);
+    t2_handle_t *s = t2_handle_open_of(ctx, this_val, "connect");
 
     if (!s) {
         return JS_EXCEPTION;
     }
 
-    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
-    if (s->type == T2_HANDLE_TTY) {
-        return t2_throw_uv(ctx, UV_ENOTSUP, "connect", NULL);
-    }
+    T2_CSTRING(target, ctx, argv[0]);
+    int32_t port = 0;
 
-    const char *target = JS_ToCString(ctx, argv[0]);
-
-    if (!target) {
+    if (!target || (s->type == T2_HANDLE_TCP && JS_ToInt32(ctx, &port, argv[1]))) {
         return JS_EXCEPTION;
     }
 
-    t2_connect_req_t *cr = js_mallocz(ctx, sizeof(*cr));
+    t2_req_t *req = t2_req_new(ctx, argv[2]);
 
-    if (!cr) {
-        JS_FreeCString(ctx, target);
-
+    if (!req) {
         return JS_EXCEPTION;
     }
-
-    cr->ctx = ctx;
-    cr->callback = JS_DupValue(ctx, argv[2]);
 
     if (s->type == T2_HANDLE_PIPE) {
-        uv_pipe_connect(&cr->req, &s->h.pipe, target, t2_connect_cb);
-        JS_FreeCString(ctx, target);
+        /* Has no status to return: a failure reaches the callback. */
+        uv_pipe_connect(&req->req.connect, &s->h.pipe, target, t2_connect_cb);
 
         return JS_UNDEFINED;
     }
 
-    int32_t port;
-
-    if (JS_ToInt32(ctx, &port, argv[1])) {
-        JS_FreeValue(ctx, cr->callback);
-        js_free(ctx, cr);
-        JS_FreeCString(ctx, target);
-
-        return JS_EXCEPTION;
-    }
-
     struct sockaddr_storage addr;
-    int r = uv_ip4_addr(target, port, (struct sockaddr_in *) &addr);
-
-    if (r != 0) {
-        r = uv_ip6_addr(target, port, (struct sockaddr_in6 *) &addr);
-    }
-
-    JS_FreeCString(ctx, target);
+    int r = t2_parse_address(target, port, &addr);
 
     if (r == 0) {
-        r = uv_tcp_connect(&cr->req, &s->h.tcp, (struct sockaddr *) &addr, t2_connect_cb);
+        r = uv_tcp_connect(&req->req.connect, &s->h.tcp, (struct sockaddr *) &addr, t2_connect_cb);
     }
 
     if (r != 0) {
-        JS_FreeValue(ctx, cr->callback);
-        js_free(ctx, cr);
+        t2_req_free(req);
 
         return t2_throw_uv(ctx, r, "connect", NULL);
     }
@@ -750,27 +731,21 @@ static void t2_connection_cb(uv_stream_t *server, int status) {
     JSContext *ctx = s->ctx;
     JSValue arg = status < 0 ? t2_new_uv_error(ctx, status, "accept", NULL, NULL) : JS_NULL;
 
-    t2_net_call(ctx, s->on_connection, 1, &arg);
-
-    JS_FreeValue(ctx, arg);
+    t2_call(ctx, s->on_connection, 1, &arg, "a net callback");
 }
 
 /* bind(pathOrHost, port) */
 static JSValue t2_handle_bind(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    t2_handle_t *s = t2_handle_of(ctx, this_val);
+    t2_handle_t *s = t2_handle_open_of(ctx, this_val, "bind");
 
     if (!s) {
         return JS_EXCEPTION;
     }
 
-    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
-    if (s->type == T2_HANDLE_TTY) {
-        return t2_throw_uv(ctx, UV_ENOTSUP, "bind", NULL);
-    }
+    T2_CSTRING(target, ctx, argv[0]);
+    int32_t port = 0;
 
-    const char *target = JS_ToCString(ctx, argv[0]);
-
-    if (!target) {
+    if (!target || (s->type == T2_HANDLE_TCP && JS_ToInt32(ctx, &port, argv[1]))) {
         return JS_EXCEPTION;
     }
 
@@ -779,46 +754,23 @@ static JSValue t2_handle_bind(JSContext *ctx, JSValue this_val, int argc, JSValu
     if (s->type == T2_HANDLE_PIPE) {
         r = uv_pipe_bind(&s->h.pipe, target);
     } else {
-        int32_t port;
-
-        if (JS_ToInt32(ctx, &port, argv[1])) {
-            JS_FreeCString(ctx, target);
-
-            return JS_EXCEPTION;
-        }
-
         struct sockaddr_storage addr;
 
-        r = uv_ip4_addr(target, port, (struct sockaddr_in *) &addr);
-
-        if (r != 0) {
-            r = uv_ip6_addr(target, port, (struct sockaddr_in6 *) &addr);
-        }
+        r = t2_parse_address(target, port, &addr);
 
         if (r == 0) {
             r = uv_tcp_bind(&s->h.tcp, (struct sockaddr *) &addr, 0);
         }
     }
 
-    JS_FreeCString(ctx, target);
-
-    if (r != 0) {
-        return t2_throw_uv(ctx, r, "bind", NULL);
-    }
-
-    return JS_UNDEFINED;
+    return r != 0 ? t2_throw_uv(ctx, r, "bind", NULL) : JS_UNDEFINED;
 }
 
 static JSValue t2_handle_listen(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    t2_handle_t *s = t2_handle_of(ctx, this_val);
+    t2_handle_t *s = t2_handle_open_of(ctx, this_val, "listen");
 
     if (!s) {
         return JS_EXCEPTION;
-    }
-
-    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
-    if (s->type == T2_HANDLE_TTY) {
-        return t2_throw_uv(ctx, UV_ENOTSUP, "listen", NULL);
     }
 
     int32_t backlog;
@@ -827,8 +779,7 @@ static JSValue t2_handle_listen(JSContext *ctx, JSValue this_val, int argc, JSVa
         return JS_EXCEPTION;
     }
 
-    JS_FreeValue(ctx, s->on_connection);
-    s->on_connection = JS_DupValue(ctx, argv[1]);
+    t2_set(ctx, &s->on_connection, argv[1]);
 
     int r = uv_listen(&s->h.stream, backlog, t2_connection_cb);
 
@@ -847,15 +798,15 @@ static JSValue t2_handle_accept(JSContext *ctx, JSValue this_val, int argc, JSVa
         return JS_EXCEPTION;
     }
 
-    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
-    if (s->type == T2_HANDLE_TTY) {
-        return t2_throw_uv(ctx, UV_ENOTSUP, "accept", NULL);
+    /* Nothing can be pending on these. */
+    if (s->type == T2_HANDLE_TTY || uv_is_closing(&s->h.handle)) {
+        return JS_NULL;
     }
 
-    JSValue client = t2_handle_new(ctx, s->type);
+    T2_LOCAL(client, ctx, t2_handle_new(ctx, s->type));
 
     if (JS_IsException(client)) {
-        return client;
+        return JS_EXCEPTION;
     }
 
     t2_handle_t *c = JS_GetOpaque(client, t2_handle_class_id);
@@ -864,12 +815,11 @@ static JSValue t2_handle_accept(JSContext *ctx, JSValue this_val, int argc, JSVa
     if (r != 0) {
         /* Drops the self-reference too, so the wrapper is collectable. */
         uv_close(&c->h.handle, t2_handle_close_cb);
-        JS_FreeValue(ctx, client);
 
         return r == UV_EAGAIN ? JS_NULL : t2_throw_uv(ctx, r, "accept", NULL);
     }
 
-    return client;
+    return JS_DupValue(ctx, client);
 }
 
 /* --- odds and ends --------------------------------------------------------- */
@@ -910,18 +860,13 @@ static JSValue t2_handle_close_reset(JSContext *ctx, JSValue this_val, int argc,
     }
 
     if (s->type == T2_HANDLE_TCP && !uv_is_closing(&s->h.handle)) {
-        JSValue on_close = s->on_close;
-
-        s->on_close = JS_DupValue(ctx, argv[0]);
-
+        /* The callback comes from the loop, so setting this afterwards is in
+         * time, and leaves nothing to undo if libuv says no. */
         if (uv_tcp_close_reset(&s->h.tcp, t2_handle_close_cb) == 0) {
-            JS_FreeValue(ctx, on_close);
+            t2_set(ctx, &s->on_close, argv[0]);
 
             return JS_UNDEFINED;
         }
-
-        JS_FreeValue(ctx, s->on_close);
-        s->on_close = on_close;
     }
 
     return t2_handle_close(ctx, this_val, argc, argv);
@@ -964,15 +909,10 @@ static JSValue t2_handle_fileno(JSContext *ctx, JSValue this_val, int argc, JSVa
 }
 
 static JSValue t2_handle_open(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    t2_handle_t *s = t2_handle_of(ctx, this_val);
+    t2_handle_t *s = t2_handle_open_of(ctx, this_val, "open");
 
     if (!s) {
         return JS_EXCEPTION;
-    }
-
-    /* A terminal is neither connected nor bound; it is opened on a descriptor. */
-    if (s->type == T2_HANDLE_TTY) {
-        return t2_throw_uv(ctx, UV_ENOTSUP, "open", NULL);
     }
 
     int32_t fd;
@@ -1085,7 +1025,7 @@ static JSValue t2_handle_set_keep_alive(JSContext *ctx, JSValue this_val, int ar
 /* --- name resolution ------------------------------------------------------- */
 
 static void t2_lookup_cb(uv_getaddrinfo_t *req, int status, struct addrinfo *res) {
-    t2_lookup_req_t *lr = (t2_lookup_req_t *) req;
+    t2_req_t *lr = (t2_req_t *) req;
     JSContext *ctx = lr->ctx;
     JSValue args[2];
 
@@ -1120,41 +1060,26 @@ static void t2_lookup_cb(uv_getaddrinfo_t *req, int status, struct addrinfo *res
         }
     }
 
-    t2_net_call(ctx, lr->callback, 2, args);
-
-    JS_FreeValue(ctx, args[0]);
-    JS_FreeValue(ctx, args[1]);
-    JS_FreeValue(ctx, lr->callback);
     uv_freeaddrinfo(res);
-    js_free(ctx, lr);
+
+    t2_call(ctx, lr->callback, 2, args, "a net callback");
+    t2_req_free(lr);
 }
 
 /* lookup(hostname, family, callback) -> [{ address, family }, ...] */
 static JSValue t2_net_lookup(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    const char *hostname = JS_ToCString(ctx, argv[0]);
-
-    if (!hostname) {
-        return JS_EXCEPTION;
-    }
-
+    T2_CSTRING(hostname, ctx, argv[0]);
     int32_t family;
 
-    if (JS_ToInt32(ctx, &family, argv[1])) {
-        JS_FreeCString(ctx, hostname);
-
+    if (!hostname || JS_ToInt32(ctx, &family, argv[1])) {
         return JS_EXCEPTION;
     }
 
-    t2_lookup_req_t *lr = js_mallocz(ctx, sizeof(*lr));
+    t2_req_t *lr = t2_req_new(ctx, argv[2]);
 
     if (!lr) {
-        JS_FreeCString(ctx, hostname);
-
         return JS_EXCEPTION;
     }
-
-    lr->ctx = ctx;
-    lr->callback = JS_DupValue(ctx, argv[2]);
 
     struct addrinfo hints;
 
@@ -1162,13 +1087,10 @@ static JSValue t2_net_lookup(JSContext *ctx, JSValue this_val, int argc, JSValue
     hints.ai_family = family == 4 ? AF_INET : family == 6 ? AF_INET6 : AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
 
-    int r = uv_getaddrinfo(t2_net_loop(ctx), &lr->req, t2_lookup_cb, hostname, NULL, &hints);
-
-    JS_FreeCString(ctx, hostname);
+    int r = uv_getaddrinfo(t2_net_loop(ctx), &lr->req.lookup, t2_lookup_cb, hostname, NULL, &hints);
 
     if (r != 0) {
-        JS_FreeValue(ctx, lr->callback);
-        js_free(ctx, lr);
+        t2_req_free(lr);
 
         return t2_throw_uv(ctx, r, "getaddrinfo", NULL);
     }

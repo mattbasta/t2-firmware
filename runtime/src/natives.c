@@ -108,23 +108,6 @@ void t2_teardown_all(void) {
     }
 }
 
-/* A callback invoked from inside a libuv callback has nowhere to throw. The JS
- * layer wraps everything it installs and routes exceptions to
- * process.on('uncaughtException'), so reaching this means the wrapper itself
- * failed — which is worth saying out loud rather than swallowing. */
-void t2_report_exception(JSContext *ctx, const char *where) {
-    JSValue exc = JS_GetException(ctx);
-    const char *text = JS_ToCString(ctx, exc);
-
-    fprintf(stderr, "node: unhandled exception in %s: %s\n", where, text ? text : "(unprintable)");
-
-    if (text) {
-        JS_FreeCString(ctx, text);
-    }
-
-    JS_FreeValue(ctx, exc);
-}
-
 /*
  * evalScript(source, filename) -> completion value
  *
@@ -141,25 +124,14 @@ void t2_report_exception(JSContext *ctx, const char *where) {
  */
 static JSValue t2_eval_script(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     size_t len;
-    const char *source = JS_ToCStringLen(ctx, &len, argv[0]);
+    T2_CSTRING_LEN(source, len, ctx, argv[0]);
+    T2_CSTRING(filename, ctx, argv[1]);
 
-    if (!source) {
+    if (!source || !filename) {
         return JS_EXCEPTION;
     }
 
-    const char *filename = JS_ToCString(ctx, argv[1]);
-
-    if (!filename) {
-        JS_FreeCString(ctx, source);
-        return JS_EXCEPTION;
-    }
-
-    JSValue ret = JS_Eval(ctx, source, len, filename, JS_EVAL_TYPE_GLOBAL);
-
-    JS_FreeCString(ctx, filename);
-    JS_FreeCString(ctx, source);
-
-    return ret;
+    return JS_Eval(ctx, source, len, filename, JS_EVAL_TYPE_GLOBAL);
 }
 
 /* readFileSync(path) -> string
@@ -167,53 +139,48 @@ static JSValue t2_eval_script(JSContext *ctx, JSValue this_val, int argc, JSValu
  * UTF-8 decoded here rather than in JS: the loader reads every module through
  * this, and a TextDecoder round-trip per module is not free on a 580 MHz core. */
 static JSValue t2_read_file_sync(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    const char *path = JS_ToCString(ctx, argv[0]);
+    T2_CSTRING(path, ctx, argv[0]);
 
     if (!path) {
         return JS_EXCEPTION;
     }
 
     uv_fs_t req;
-    const char *syscall = "open";
     int fd = uv_fs_open(NULL, &req, path, UV_FS_O_RDONLY, 0, NULL);
 
     uv_fs_req_cleanup(&req);
 
     if (fd < 0) {
-        JSValue err = t2_throw_uv(ctx, fd, syscall, path);
-
-        JS_FreeCString(ctx, path);
-
-        return err;
+        return t2_throw_uv(ctx, fd, "open", path);
     }
 
-    syscall = "fstat";
-
+    const char *syscall = "fstat";
     int r = uv_fs_fstat(NULL, &req, fd, NULL);
     uint64_t size = (r == 0) ? req.statbuf.st_size : 0;
 
     uv_fs_req_cleanup(&req);
 
-    char *buf = NULL;
+    /* No string can be this long, and on the board the length would not fit in
+     * the size_t it is about to become. */
+    if (r == 0 && size >= INT32_MAX) {
+        r = UV_EFBIG;
+    }
+
+    T2_ARRAY(char, buf, ctx, (size_t) (r == 0 ? size + 1 : 1));
     size_t off = 0;
 
-    if (r == 0) {
-        buf = js_malloc(ctx, size + 1);
-
-        if (!buf) {
-            r = UV_ENOMEM;
-        }
+    if (!buf) {
+        r = UV_ENOMEM;
     }
 
     /* Loop rather than trusting one read to return st_size: short reads are
      * legal, and the file may have changed size since the fstat. */
-    syscall = "read";
-
     while (r == 0 && off < size) {
         uv_buf_t b = uv_buf_init(buf + off, size - off);
         int n = uv_fs_read(NULL, &req, fd, &b, 1, -1, NULL);
 
         uv_fs_req_cleanup(&req);
+        syscall = "read";
 
         if (n < 0) {
             r = n;
@@ -227,23 +194,7 @@ static JSValue t2_read_file_sync(JSContext *ctx, JSValue this_val, int argc, JSV
     uv_fs_close(NULL, &req, fd, NULL);
     uv_fs_req_cleanup(&req);
 
-    if (r != 0) {
-        js_free(ctx, buf);
-
-        JSValue err = t2_throw_uv(ctx, r, syscall, path);
-
-        JS_FreeCString(ctx, path);
-
-        return err;
-    }
-
-    JS_FreeCString(ctx, path);
-
-    JSValue ret = JS_NewStringLen(ctx, buf, off);
-
-    js_free(ctx, buf);
-
-    return ret;
+    return r != 0 ? t2_throw_uv(ctx, r, syscall, path) : JS_NewStringLen(ctx, buf, off);
 }
 
 /* pathKind(path) -> 'file' | 'dir' | null
@@ -253,7 +204,7 @@ static JSValue t2_read_file_sync(JSContext *ctx, JSValue this_val, int argc, JSV
  * instead of throwing — building and unwinding an exception per candidate is
  * exactly the cost this needs to avoid. */
 static JSValue t2_path_kind(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    const char *path = JS_ToCString(ctx, argv[0]);
+    T2_CSTRING(path, ctx, argv[0]);
 
     if (!path) {
         return JS_EXCEPTION;
@@ -264,7 +215,6 @@ static JSValue t2_path_kind(JSContext *ctx, JSValue this_val, int argc, JSValue 
     uint64_t mode = req.statbuf.st_mode;
 
     uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
 
     if (r != 0) {
         return JS_NULL;
@@ -280,7 +230,7 @@ static JSValue t2_path_kind(JSContext *ctx, JSValue this_val, int argc, JSValue 
 /* realpathSync(path) -> string. Resolution keys require.cache, so it has to be
  * the canonical path, not whatever spelling the caller used. */
 static JSValue t2_realpath_sync(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    const char *path = JS_ToCString(ctx, argv[0]);
+    T2_CSTRING(path, ctx, argv[0]);
 
     if (!path) {
         return JS_EXCEPTION;
@@ -288,21 +238,9 @@ static JSValue t2_realpath_sync(JSContext *ctx, JSValue this_val, int argc, JSVa
 
     uv_fs_t req;
     int r = uv_fs_realpath(NULL, &req, path, NULL);
-
-    if (r != 0) {
-        uv_fs_req_cleanup(&req);
-
-        JSValue err = t2_throw_uv(ctx, r, "realpath", path);
-
-        JS_FreeCString(ctx, path);
-
-        return err;
-    }
-
-    JSValue ret = JS_NewString(ctx, req.ptr);
+    JSValue ret = r != 0 ? t2_throw_uv(ctx, r, "realpath", path) : JS_NewString(ctx, req.ptr);
 
     uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
 
     return ret;
 }
@@ -325,25 +263,17 @@ static JSValue t2_write_sync(JSContext *ctx, JSValue this_val, int argc, JSValue
      * binary through a string conversion would mangle anything not valid UTF-8,
      * and process.stdout.write(buffer) is how era code emits binary. */
     size_t len;
-    const char *str = NULL;
+    T2_CLEANUP(t2_held_cstring_end) t2_held_cstring_t text = { ctx, NULL };
     const char *data;
 
     if (JS_IsString(argv[1])) {
-        str = JS_ToCStringLen(ctx, &len, argv[1]);
-
-        if (!str) {
-            return JS_EXCEPTION;
-        }
-
-        data = str;
+        data = text.str = JS_ToCStringLen(ctx, &len, argv[1]);
     } else {
-        uint8_t *bytes = JS_GetUint8Array(ctx, &len, argv[1]);
+        data = (const char *) JS_GetUint8Array(ctx, &len, argv[1]);
+    }
 
-        if (!bytes) {
-            return JS_EXCEPTION;
-        }
-
-        data = (const char *) bytes;
+    if (!data) {
+        return JS_EXCEPTION;
     }
 
     uv_fs_t req;
@@ -370,10 +300,6 @@ static JSValue t2_write_sync(JSContext *ctx, JSValue this_val, int argc, JSValue
         }
 
         off += n;
-    }
-
-    if (str) {
-        JS_FreeCString(ctx, str);
     }
 
     if (r != 0) {
@@ -506,7 +432,7 @@ static JSValue t2_core_module_names(JSContext *ctx, JSValue this_val, int argc, 
  * module object. Nothing is deserialized until this runs, which is the whole
  * point: a program that never requires node:events never pays for it. */
 static JSValue t2_load_core_module(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    const char *name = JS_ToCString(ctx, argv[0]);
+    T2_CSTRING(name, ctx, argv[0]);
 
     if (!name) {
         return JS_EXCEPTION;
@@ -520,8 +446,6 @@ static JSValue t2_load_core_module(JSContext *ctx, JSValue this_val, int argc, J
             break;
         }
     }
-
-    JS_FreeCString(ctx, name);
 
     if (!found) {
         return JS_NULL;
@@ -550,6 +474,7 @@ void t2_register_natives(JSContext *ctx) {
     JS_SetPropertyStr(ctx, natives, "runMicrotasks", JS_NewCFunction(ctx, t2_run_microtasks, "runMicrotasks", 0));
     JS_SetPropertyStr(ctx, natives, "coreModuleNames", JS_NewCFunction(ctx, t2_core_module_names, "coreModuleNames", 0));
     JS_SetPropertyStr(ctx, natives, "loadCoreModule", JS_NewCFunction(ctx, t2_load_core_module, "loadCoreModule", 1));
+    JS_SetPropertyStr(ctx, natives, "isPinned", JS_NewCFunction(ctx, t2_is_pinned, "isPinned", 1));
     JS_SetPropertyStr(ctx, natives, "platform", JS_NewString(ctx, T2_PLATFORM));
     JS_SetPropertyStr(ctx, natives, "arch", JS_NewString(ctx, T2_ARCH));
 

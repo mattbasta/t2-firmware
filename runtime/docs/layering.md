@@ -97,6 +97,11 @@ somebody must `read()` before `'end'` is announced — and compatibility means
 living with it rather than improving it. The rule applies to interfaces this
 project defines, not to the ones it reimplements.
 
+## The C has rules of its own
+
+Who frees what, when a pointer stops being good, and what checks both are in
+[c-rules.md](c-rules.md).
+
 ## The failure mode to watch
 
 The bug that prompted this document was first explained as our older stream port

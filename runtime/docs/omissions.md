@@ -80,6 +80,13 @@ Present, working, and cheaper than Node's.
 | `console` colors | None. Node colors `console.log` output on a terminal; this never does. `Console`'s `colorMode` and `inspectOptions` are accepted and ignored. |
 | `process.stdout`, `process.stderr` | Real `Writable` streams, and every write is synchronous whatever the destination — a file, a terminal or a pipe. That is Node's behavior on Linux and it is why output written just before `process.exit()` is not lost. They are not `tty.WriteStream` or `net.Socket` instances underneath: on a terminal they carry `columns`, `rows`, `getWindowSize`, the cursor methods and `'resize'`, but `instanceof tty.WriteStream` is false. |
 
+### `ArrayBuffer`
+
+- `transfer()`, `resize()` and transfer lists throw a `TypeError` for a buffer
+  that a read or a write is using. Node lets them succeed. QuickJS frees the
+  memory at once, and the read would then write into it
+  ([`js/pins.js`](../js/pins.js)).
+
 ## Not yet built — revisit
 
 No decision has been made against these; they are queued.

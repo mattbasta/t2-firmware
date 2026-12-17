@@ -10,6 +10,7 @@ import nodePath from 'tjs:path';
 
 import { Buffer, SlowBuffer, kMaxLength } from './buffer.js';
 import { Module, coreModuleNames, defineCore, defineCoreAlias, defineLazyCore, definePending, globalPaths, makeRequire, runMain, setNative } from './module.js';
+import { installPins } from './pins.js';
 import { createProcess, drainTicks, handleUncaught, rebaseProcess } from './process.js';
 import { afterCallback, installTimers } from './timers.js';
 
@@ -425,6 +426,7 @@ const cliOptions = {};
 function main() {
     const args = tjs.args.slice(1);
 
+    installPins(native.isPinned);
     installGlobals();
     installProcess([resolveValue(tjs.exePath), ...args]);
 

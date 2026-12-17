@@ -24,23 +24,42 @@
 #include <sys/stat.h>
 #include <uv.h>
 
-/* --- asynchronous requests ------------------------------------------------
+/* --- one operation ---------------------------------------------------------
  *
- * Every operation below takes an optional trailing callback. With one it runs
+ * Every function below takes an optional trailing callback. With one it runs
  * on libuv's threadpool and reports through the callback; without one it runs
  * inline and throws. The dispatch is the presence of a function, and the result
  * shape comes from req->fs_type, which libuv records for us.
+ *
+ * So each is three lines: T2_FS_OP() decides which, the uv_fs_* call is given
+ * op.loop, op.req and op.cb, and t2_fs_finish() turns what it returned into
+ * what JS sees. Whatever happens in between, leaving the function releases what
+ * the operation holds, except a request libuv has accepted: that one belongs to
+ * its callback.
  */
 
+/* An asynchronous request, freed by the callback that completes it. */
 typedef struct {
     uv_fs_t req;
     JSContext *ctx;
     JSValue callback;
-    /* Kept alive for the duration of a read/write: the buffer is written to by
-     * the threadpool, so it must not be collected while the request is live. */
+    /* For a read or a write, the view it was asked for with, which is handed
+     * back, and a pin on the memory, which a threadpool thread is using. */
     JSValue buffer;
+    t2_pin_t pin;
     int with_types;
 } t2_fs_req_t;
+
+typedef struct {
+    JSContext *ctx;
+    t2_fs_req_t *async; /* NULL when this one is synchronous */
+    uv_fs_t sync;
+    /* What to hand libuv. */
+    uv_loop_t *loop;
+    uv_fs_t *req;
+    uv_fs_cb cb;
+    int with_types;
+} t2_fs_op_t;
 
 static uv_loop_t *t2_fs_loop(JSContext *ctx) {
     /* TJS_GetLoop is public as of fork patch 0004; before it, an embedder had
@@ -89,139 +108,135 @@ static JSValue t2_stat_object(JSContext *ctx, const uv_stat_t *st);
 static JSValue t2_statfs_object(JSContext *ctx, const void *statfs);
 static JSValue t2_dirent_array(JSContext *ctx, uv_fs_t *req, int with_types);
 
-static void t2_fs_async_cb(uv_fs_t *req) {
-    t2_fs_req_t *fr = (t2_fs_req_t *) req;
+static void t2_fs_req_free(t2_fs_req_t *fr) {
     JSContext *ctx = fr->ctx;
-
-    /* Node's callbacks are (err, result), except read/write, which are
-     * (err, bytesTransferred, buffer). */
-    JSValue args[3];
-    int nargs = 2;
-
-    if (req->result < 0) {
-        args[0] = t2_new_uv_error(ctx, (int) req->result, t2_fs_syscall(req->fs_type), req->path, NULL);
-        args[1] = JS_UNDEFINED;
-    } else {
-        args[0] = JS_NULL;
-
-        switch (req->fs_type) {
-            case UV_FS_OPEN:
-                args[1] = JS_NewInt32(ctx, (int32_t) req->result);
-                break;
-
-            case UV_FS_READ:
-            case UV_FS_WRITE:
-                args[1] = JS_NewInt64(ctx, (int64_t) req->result);
-                args[2] = JS_DupValue(ctx, fr->buffer);
-                nargs = 3;
-                break;
-
-            case UV_FS_STAT:
-            case UV_FS_LSTAT:
-            case UV_FS_FSTAT:
-                args[1] = t2_stat_object(ctx, &req->statbuf);
-                break;
-
-            case UV_FS_SCANDIR:
-                args[1] = t2_dirent_array(ctx, req, fr->with_types);
-                break;
-
-            case UV_FS_READLINK:
-                args[1] = JS_NewString(ctx, req->ptr);
-                break;
-
-            case UV_FS_STATFS:
-                args[1] = t2_statfs_object(ctx, req->ptr);
-                break;
-
-            case UV_FS_MKDTEMP:
-                args[1] = JS_NewString(ctx, req->path);
-                break;
-
-            default:
-                args[1] = JS_UNDEFINED;
-                break;
-        }
-    }
-
-    JSValue ret = JS_Call(ctx, fr->callback, JS_UNDEFINED, nargs, args);
-
-    /* fs.js wraps every callback it hands us, so a throw here means the wrapper
-     * itself failed. Nothing can be done from inside a loop callback except say
-     * so rather than swallow it. */
-    if (JS_IsException(ret)) {
-        t2_report_exception(ctx, "an fs callback");
-    }
-
-    JS_FreeValue(ctx, ret);
-
-    for (int i = 0; i < nargs; i++) {
-        JS_FreeValue(ctx, args[i]);
-    }
 
     JS_FreeValue(ctx, fr->callback);
     JS_FreeValue(ctx, fr->buffer);
-
-    uv_fs_req_cleanup(req);
+    t2_unpin(ctx, &fr->pin);
+    uv_fs_req_cleanup(&fr->req);
     js_free(ctx, fr);
 }
 
-/* Returns a live request when `cb` is a function, and NULL to mean "run this
- * one synchronously". The uv_fs_t is the first member, so the request and the
- * uv handle are one allocation. */
-static t2_fs_req_t *t2_fs_async_begin(JSContext *ctx, JSValue cb, JSValue keep, int with_types) {
-    if (!JS_IsFunction(ctx, cb)) {
-        return NULL;
+/* What a finished request has to say, as one value. */
+static JSValue t2_fs_result(JSContext *ctx, uv_fs_t *req, int with_types) {
+    switch (req->fs_type) {
+        case UV_FS_OPEN: return JS_NewInt32(ctx, (int32_t) req->result);
+        case UV_FS_READ:
+        case UV_FS_WRITE: return JS_NewInt64(ctx, (int64_t) req->result);
+        case UV_FS_STAT:
+        case UV_FS_LSTAT:
+        case UV_FS_FSTAT: return t2_stat_object(ctx, &req->statbuf);
+        case UV_FS_SCANDIR: return t2_dirent_array(ctx, req, with_types);
+        case UV_FS_READLINK: return JS_NewString(ctx, req->ptr);
+        case UV_FS_STATFS: return t2_statfs_object(ctx, req->ptr);
+        case UV_FS_MKDTEMP: return JS_NewString(ctx, req->path);
+        default: return JS_UNDEFINED;
+    }
+}
+
+/* Node's callbacks are (err, result), except read/write, which are
+ * (err, bytesTransferred, buffer). */
+static void t2_fs_async_cb(uv_fs_t *req) {
+    t2_fs_req_t *fr = (t2_fs_req_t *) req;
+    JSContext *ctx = fr->ctx;
+    JSValue args[3] = { JS_NULL, JS_UNDEFINED, JS_UNDEFINED };
+    int nargs = 2;
+
+    /* libuv is finished with the memory, and the callback may want to detach it. */
+    t2_unpin(ctx, &fr->pin);
+
+    if (req->result < 0) {
+        args[0] = t2_new_uv_error(ctx, (int) req->result, t2_fs_syscall(req->fs_type), req->path, NULL);
+    } else {
+        args[1] = t2_fs_result(ctx, req, fr->with_types);
+
+        if (req->fs_type == UV_FS_READ || req->fs_type == UV_FS_WRITE) {
+            args[2] = t2_take(&fr->buffer);
+            nargs = 3;
+        }
+    }
+
+    t2_call(ctx, fr->callback, nargs, args, "an fs callback");
+    t2_fs_req_free(fr);
+}
+
+static void t2_fs_op_end(t2_fs_op_t *op) {
+    if (op->async) {
+        t2_fs_req_free(op->async);
+    }
+
+    uv_fs_req_cleanup(&op->sync); /* harmless on one that was never used */
+}
+
+static int t2_fs_op_begin(JSContext *ctx, t2_fs_op_t *op, JSValue callback) {
+    op->ctx = ctx;
+    op->req = &op->sync;
+
+    if (!JS_IsFunction(ctx, callback)) {
+        return 0;
     }
 
     t2_fs_req_t *fr = js_mallocz(ctx, sizeof(*fr));
 
     if (!fr) {
-        return NULL;
+        return -1;
     }
 
     fr->ctx = ctx;
-    fr->callback = JS_DupValue(ctx, cb);
-    fr->buffer = JS_DupValue(ctx, keep);
-    fr->with_types = with_types;
+    fr->callback = JS_DupValue(ctx, callback);
+    fr->buffer = JS_UNDEFINED;
 
-    return fr;
+    op->async = fr;
+    op->loop = t2_fs_loop(ctx);
+    op->req = &fr->req;
+    op->cb = t2_fs_async_cb;
+
+    return 0;
 }
 
-/* A negative return from an *async* uv_fs_* call means the request never
- * started — out of memory, essentially. Real I/O failures arrive at the
- * callback instead, so this throws rather than reporting. */
-static JSValue t2_fs_async_end(JSContext *ctx, t2_fs_req_t *fr, int r, const char *syscall) {
-    if (r < 0) {
-        JS_FreeValue(ctx, fr->callback);
-        JS_FreeValue(ctx, fr->buffer);
-        uv_fs_req_cleanup(&fr->req);
-        js_free(ctx, fr);
-
-        return t2_throw_uv(ctx, r, syscall, NULL);
+/* Declares `op` for the rest of the function. */
+#define T2_FS_OP(op, callback)                                 \
+    T2_CLEANUP(t2_fs_op_end) t2_fs_op_t op = { 0 };            \
+    if (t2_fs_op_begin(ctx, &op, (callback))) {                \
+        return JS_EXCEPTION;                                   \
     }
 
-    return JS_UNDEFINED;
+/* r is what the uv_fs_* call returned. dest is the second path of the calls
+ * that take two, or NULL. */
+static JSValue t2_fs_finish2(t2_fs_op_t *op, int r, const char *dest) {
+    JSContext *ctx = op->ctx;
+
+    if (op->async) {
+        /* Negative here means the request never started: out of memory,
+         * essentially. Real I/O failures arrive at the callback. */
+        if (r < 0) {
+            return t2_throw_uv(ctx, r, t2_fs_syscall(op->req->fs_type), NULL);
+        }
+
+        op->async->with_types = op->with_types;
+        op->async = NULL; /* libuv's now, and then the callback's */
+
+        return JS_UNDEFINED;
+    }
+
+    if (r < 0) {
+        return t2_throw_uv2(ctx, r, t2_fs_syscall(op->req->fs_type), op->req->path, dest);
+    }
+
+    return t2_fs_result(ctx, op->req, op->with_types);
 }
 
-/* Paths arrive from JS as strings and have to be freed on every exit path.
- * These two keep that from being written out twenty times over. */
-#define T2_FS_BEGIN_PATH(argn)                     \
-    const char *path = JS_ToCString(ctx, argv[argn]); \
-    if (!path) {                                   \
-        return JS_EXCEPTION;                       \
-    }                                              \
-    uv_fs_t req
+static JSValue t2_fs_finish(t2_fs_op_t *op, int r) {
+    return t2_fs_finish2(op, r, NULL);
+}
 
-#define T2_FS_END_PATH(r, syscall)                             \
-    do {                                                       \
-        if ((r) < 0) {                                         \
-            uv_fs_req_cleanup(&req);                           \
-            JSValue err = t2_throw_uv(ctx, (r), (syscall), path); \
-            JS_FreeCString(ctx, path);                         \
-            return err;                                        \
-        }                                                      \
-    } while (0)
+/* Most of these take a path first. */
+#define T2_FS_PATH(name, value)                                \
+    T2_CSTRING(name, ctx, value);                              \
+    if (!name) {                                               \
+        return JS_EXCEPTION;                                   \
+    }
 
 /* A descriptor has to be a number. JS_ToInt32 would turn anything else into 0,
  * and 0 is stdin: an object passed where an fd belonged was read as "read from
@@ -270,53 +285,19 @@ static JSValue t2_stat_object(JSContext *ctx, const uv_stat_t *st) {
 }
 
 static JSValue t2_fs_stat(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_stat(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "stat");
-    }
-
-    int r = uv_fs_stat(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "stat");
-
-    JSValue ret = t2_stat_object(ctx, &req.statbuf);
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return ret;
+    return t2_fs_finish(&op, uv_fs_stat(op.loop, op.req, path, op.cb));
 }
 
 static JSValue t2_fs_lstat(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_lstat(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "lstat");
-    }
-
-    int r = uv_fs_lstat(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "lstat");
-
-    JSValue ret = t2_stat_object(ctx, &req.statbuf);
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return ret;
+    return t2_fs_finish(&op, uv_fs_lstat(op.loop, op.req, path, op.cb));
 }
 
 static JSValue t2_fs_fstat(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -326,59 +307,25 @@ static JSValue t2_fs_fstat(JSContext *ctx, JSValue this_val, int argc, JSValue *
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_fstat(t2_fs_loop(ctx), &fr->req, fd, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "fstat");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_fstat(NULL, &req, fd, NULL);
-
-    if (r < 0) {
-        uv_fs_req_cleanup(&req);
-        return t2_throw_uv(ctx, r, "fstat", NULL);
-    }
-
-    JSValue ret = t2_stat_object(ctx, &req.statbuf);
-
-    uv_fs_req_cleanup(&req);
-
-    return ret;
+    return t2_fs_finish(&op, uv_fs_fstat(op.loop, op.req, fd, op.cb));
 }
 
 /* --- open / close / read / write ------------------------------------------ */
 
 static JSValue t2_fs_open(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     int32_t flags, mode;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToInt32(ctx, &flags, argv[1]) || JS_ToInt32(ctx, &mode, argv[2])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        int ar = uv_fs_open(t2_fs_loop(ctx), &fr->req, path, flags, mode, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "open");
-    }
-
-    int r = uv_fs_open(NULL, &req, path, flags, mode, NULL);
-
-    T2_FS_END_PATH(r, "open");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_NewInt32(ctx, r);
+    return t2_fs_finish(&op, uv_fs_open(op.loop, op.req, path, flags, mode, op.cb));
 }
 
 static JSValue t2_fs_close(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -388,24 +335,50 @@ static JSValue t2_fs_close(JSContext *ctx, JSValue this_val, int argc, JSValue *
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_close(t2_fs_loop(ctx), &fr->req, fd, t2_fs_async_cb);
+    return t2_fs_finish(&op, uv_fs_close(op.loop, op.req, fd, op.cb));
+}
 
-        return t2_fs_async_end(ctx, fr, ar, "close");
+/* uv_fs_read and uv_fs_write have one signature. */
+typedef int (*t2_fs_bytes_fn)(uv_loop_t *, uv_fs_t *, uv_file, const uv_buf_t *, unsigned int, int64_t, uv_fs_cb);
+
+static JSValue t2_fs_bytes(JSContext *ctx, JSValue *argv, t2_fs_bytes_fn fn) {
+    int32_t fd;
+    int64_t offset, length, position;
+
+    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToInt64(ctx, &offset, argv[2]) || JS_ToInt64(ctx, &length, argv[3]) ||
+        JS_ToInt64(ctx, &position, argv[4])) {
+        return JS_EXCEPTION;
     }
 
-    uv_fs_t req;
-    int r = uv_fs_close(NULL, &req, fd, NULL);
+    T2_FS_OP(op, argv[5])
 
-    uv_fs_req_cleanup(&req);
+    /* Last of the arguments, because converting the others can run JS, and a
+     * pointer taken before that may not be good after it. */
+    size_t buf_len;
+    uint8_t *bytes = JS_GetUint8Array(ctx, &buf_len, argv[1]);
 
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "close", NULL);
+    if (!bytes) {
+        return JS_EXCEPTION;
     }
 
-    return JS_UNDEFINED;
+    /* Subtracted rather than added: the sum of two lengths can wrap. */
+    if (offset < 0 || length < 0 || (uint64_t) offset > buf_len || (uint64_t) length > buf_len - (uint64_t) offset) {
+        return JS_ThrowRangeError(ctx, "offset/length out of range for the given buffer");
+    }
+
+    if (op.async) {
+        if (t2_pin_bytes(ctx, &op.async->pin, argv[1])) {
+            return JS_EXCEPTION;
+        }
+
+        op.async->buffer = JS_DupValue(ctx, argv[1]);
+    }
+
+    uv_buf_t b = uv_buf_init((char *) bytes + offset, (unsigned int) length);
+
+    return t2_fs_finish(&op, fn(op.loop, op.req, fd, &b, 1, position, op.cb));
 }
 
 /* read(fd, buffer, offset, length, position) -> bytesRead
@@ -413,52 +386,7 @@ static JSValue t2_fs_close(JSContext *ctx, JSValue this_val, int argc, JSValue *
  * position < 0 means "wherever the descriptor is", which is how Node spells
  * null. The buffer is written in place, as Node's is. */
 static JSValue t2_fs_read(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    int32_t fd;
-    int64_t offset, length, position;
-    size_t buf_len;
-
-    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
-        return JS_EXCEPTION;
-    }
-
-    uint8_t *bytes = JS_GetUint8Array(ctx, &buf_len, argv[1]);
-
-    if (!bytes) {
-        return JS_EXCEPTION;
-    }
-
-    if (JS_ToInt64(ctx, &offset, argv[2]) || JS_ToInt64(ctx, &length, argv[3]) ||
-        JS_ToInt64(ctx, &position, argv[4])) {
-        return JS_EXCEPTION;
-    }
-
-    if (offset < 0 || length < 0 || (uint64_t) (offset + length) > buf_len) {
-        return JS_ThrowRangeError(ctx, "offset/length out of range for the given buffer");
-    }
-
-    uv_buf_t b = uv_buf_init((char *) bytes + offset, (unsigned int) length);
-
-    /* The buffer is handed to the threadpool, so the request holds a reference
-     * to it until completion — otherwise a collection during the read would
-     * leave libuv writing into freed memory. */
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[5], argv[1], 0);
-
-    if (fr) {
-        int ar = uv_fs_read(t2_fs_loop(ctx), &fr->req, fd, &b, 1, position, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "read");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_read(NULL, &req, fd, &b, 1, position, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "read", NULL);
-    }
-
-    return JS_NewInt64(ctx, r);
+    return t2_fs_bytes(ctx, argv, uv_fs_read);
 }
 
 /* write(fd, buffer, offset, length, position) -> bytesWritten
@@ -466,52 +394,7 @@ static JSValue t2_fs_read(JSContext *ctx, JSValue this_val, int argc, JSValue *a
  * Bytes only. Node also accepts a string here; fs.js encodes it first, so the
  * encoding table stays in one place rather than being split across the boundary. */
 static JSValue t2_fs_write(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    int32_t fd;
-    int64_t offset, length, position;
-    size_t buf_len;
-
-    if (t2_fs_get_fd(ctx, &fd, argv[0])) {
-        return JS_EXCEPTION;
-    }
-
-    uint8_t *bytes = JS_GetUint8Array(ctx, &buf_len, argv[1]);
-
-    if (!bytes) {
-        return JS_EXCEPTION;
-    }
-
-    if (JS_ToInt64(ctx, &offset, argv[2]) || JS_ToInt64(ctx, &length, argv[3]) ||
-        JS_ToInt64(ctx, &position, argv[4])) {
-        return JS_EXCEPTION;
-    }
-
-    if (offset < 0 || length < 0 || (uint64_t) (offset + length) > buf_len) {
-        return JS_ThrowRangeError(ctx, "offset/length out of range for the given buffer");
-    }
-
-    uv_buf_t b = uv_buf_init((char *) bytes + offset, (unsigned int) length);
-
-    /* The buffer is handed to the threadpool, so the request holds a reference
-     * to it until completion — otherwise a collection during the read would
-     * leave libuv writing into freed memory. */
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[5], argv[1], 0);
-
-    if (fr) {
-        int ar = uv_fs_write(t2_fs_loop(ctx), &fr->req, fd, &b, 1, position, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "write");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_write(NULL, &req, fd, &b, 1, position, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "write", NULL);
-    }
-
-    return JS_NewInt64(ctx, r);
+    return t2_fs_bytes(ctx, argv, uv_fs_write);
 }
 
 /* --- directory entries ---------------------------------------------------- */
@@ -544,108 +427,44 @@ static JSValue t2_dirent_array(JSContext *ctx, uv_fs_t *req, int with_types) {
 }
 
 static JSValue t2_fs_readdir(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    int with_types = JS_ToBool(ctx, argv[1]);
+    T2_FS_OP(op, argv[2])
+    op.with_types = JS_ToBool(ctx, argv[1]);
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[2], JS_UNDEFINED, with_types);
-
-    if (fr) {
-        int ar = uv_fs_scandir(t2_fs_loop(ctx), &fr->req, path, 0, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "scandir");
-    }
-
-    int r = uv_fs_scandir(NULL, &req, path, 0, NULL);
-
-    T2_FS_END_PATH(r, "scandir");
-
-    JSValue arr = t2_dirent_array(ctx, &req, with_types);
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return arr;
+    return t2_fs_finish(&op, uv_fs_scandir(op.loop, op.req, path, 0, op.cb));
 }
 
 /* --- path operations ------------------------------------------------------ */
 
 static JSValue t2_fs_unlink(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_unlink(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "unlink");
-    }
-
-    int r = uv_fs_unlink(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "unlink");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_unlink(op.loop, op.req, path, op.cb));
 }
 
 static JSValue t2_fs_rmdir(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_rmdir(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "rmdir");
-    }
-
-    int r = uv_fs_rmdir(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "rmdir");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_rmdir(op.loop, op.req, path, op.cb));
 }
 
 static JSValue t2_fs_mkdir(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     int32_t mode;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToInt32(ctx, &mode, argv[1])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[2], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[2])
 
-    if (fr) {
-        int ar = uv_fs_mkdir(t2_fs_loop(ctx), &fr->req, path, mode, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "mkdir");
-    }
-
-    int r = uv_fs_mkdir(NULL, &req, path, mode, NULL);
-
-    T2_FS_END_PATH(r, "mkdir");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_mkdir(op.loop, op.req, path, mode, op.cb));
 }
 
 /* access(path, mode, shouldThrow) -> boolean
@@ -656,122 +475,55 @@ static JSValue t2_fs_mkdir(JSContext *ctx, JSValue this_val, int argc, JSValue *
  * ENOENT are different answers and era code tells them apart. So the flag picks
  * the behavior and the error is still built where uv_strerror lives. */
 static JSValue t2_fs_access(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     int32_t mode;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToInt32(ctx, &mode, argv[1])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
+    T2_FS_OP(op, argv[3])
+
+    int r = uv_fs_access(op.loop, op.req, path, mode, op.cb);
+
     /* Asynchronously there is no "return false" option: fs.access reports
      * through its callback, so the shouldThrow flag is a synchronous concern. */
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
-
-    if (fr) {
-        int ar = uv_fs_access(t2_fs_loop(ctx), &fr->req, path, mode, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "access");
+    if (op.async || (r < 0 && JS_ToBool(ctx, argv[2]))) {
+        return t2_fs_finish(&op, r);
     }
-
-    int r = uv_fs_access(NULL, &req, path, mode, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0 && JS_ToBool(ctx, argv[2])) {
-        JSValue err = t2_throw_uv(ctx, r, "access", path);
-
-        JS_FreeCString(ctx, path);
-
-        return err;
-    }
-
-    JS_FreeCString(ctx, path);
 
     return JS_NewBool(ctx, r == 0);
 }
 
 static JSValue t2_fs_chmod(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     int32_t mode;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToInt32(ctx, &mode, argv[1])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[2], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[2])
 
-    if (fr) {
-        int ar = uv_fs_chmod(t2_fs_loop(ctx), &fr->req, path, mode, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "chmod");
-    }
-
-    int r = uv_fs_chmod(NULL, &req, path, mode, NULL);
-
-    T2_FS_END_PATH(r, "chmod");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_chmod(op.loop, op.req, path, mode, op.cb));
 }
 
 static JSValue t2_fs_readlink(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_readlink(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "readlink");
-    }
-
-    int r = uv_fs_readlink(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "readlink");
-
-    JSValue ret = JS_NewString(ctx, req.ptr);
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return ret;
+    return t2_fs_finish(&op, uv_fs_readlink(op.loop, op.req, path, op.cb));
 }
 
 static JSValue t2_fs_mkdtemp(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_mkdtemp(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "mkdtemp");
-    }
-
-    int r = uv_fs_mkdtemp(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "mkdtemp");
-
-    JSValue ret = JS_NewString(ctx, req.path);
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return ret;
+    return t2_fs_finish(&op, uv_fs_mkdtemp(op.loop, op.req, path, op.cb));
 }
 
 /* --- two-path operations -------------------------------------------------- */
@@ -798,70 +550,35 @@ static int t2_call_copyfile(uv_loop_t *loop, uv_fs_t *req, const char *a, const 
     return uv_fs_copyfile(loop, req, a, b, flags, cb);
 }
 
-static JSValue t2_two_path(JSContext *ctx, JSValue *argv, t2_two_path_fn fn, const char *syscall) {
-    const char *a = JS_ToCString(ctx, argv[0]);
-
-    if (!a) {
-        return JS_EXCEPTION;
-    }
-
-    const char *b = JS_ToCString(ctx, argv[1]);
-
-    if (!b) {
-        JS_FreeCString(ctx, a);
-        return JS_EXCEPTION;
-    }
+static JSValue t2_two_path(JSContext *ctx, JSValue *argv, t2_two_path_fn fn) {
+    T2_FS_PATH(a, argv[0])
+    T2_FS_PATH(b, argv[1])
 
     int32_t flags = 0;
 
     if (JS_ToInt32(ctx, &flags, argv[2])) {
-        JS_FreeCString(ctx, a);
-        JS_FreeCString(ctx, b);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        int ar = fn(t2_fs_loop(ctx), &fr->req, a, b, flags, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, a);
-        JS_FreeCString(ctx, b);
-
-        return t2_fs_async_end(ctx, fr, ar, syscall);
-    }
-
-    uv_fs_t req;
-    int r = fn(NULL, &req, a, b, flags, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    JSValue ret = JS_UNDEFINED;
-
-    if (r < 0) {
-        ret = t2_throw_uv2(ctx, r, syscall, a, b);
-    }
-
-    JS_FreeCString(ctx, a);
-    JS_FreeCString(ctx, b);
-
-    return ret;
+    return t2_fs_finish2(&op, fn(op.loop, op.req, a, b, flags, op.cb), b);
 }
 
 static JSValue t2_fs_rename(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    return t2_two_path(ctx, argv, t2_call_rename, "rename");
+    return t2_two_path(ctx, argv, t2_call_rename);
 }
 
 static JSValue t2_fs_link(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    return t2_two_path(ctx, argv, t2_call_link, "link");
+    return t2_two_path(ctx, argv, t2_call_link);
 }
 
 static JSValue t2_fs_symlink(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    return t2_two_path(ctx, argv, t2_call_symlink, "symlink");
+    return t2_two_path(ctx, argv, t2_call_symlink);
 }
 
 static JSValue t2_fs_copyfile(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    return t2_two_path(ctx, argv, t2_call_copyfile, "copyfile");
+    return t2_two_path(ctx, argv, t2_call_copyfile);
 }
 
 /* --- descriptor operations ------------------------------------------------ */
@@ -874,24 +591,9 @@ static JSValue t2_fs_ftruncate(JSContext *ctx, JSValue this_val, int argc, JSVal
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[2], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[2])
 
-    if (fr) {
-        int ar = uv_fs_ftruncate(t2_fs_loop(ctx), &fr->req, fd, len, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "ftruncate");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_ftruncate(NULL, &req, fd, len, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "ftruncate", NULL);
-    }
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_ftruncate(op.loop, op.req, fd, len, op.cb));
 }
 
 static JSValue t2_fs_fsync(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -901,58 +603,24 @@ static JSValue t2_fs_fsync(JSContext *ctx, JSValue this_val, int argc, JSValue *
         return JS_EXCEPTION;
     }
 
-    int datasync = JS_ToBool(ctx, argv[1]);
+    T2_FS_OP(op, argv[2])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[2], JS_UNDEFINED, 0);
-
-    if (fr) {
-        uv_loop_t *loop = t2_fs_loop(ctx);
-        int ar = datasync ? uv_fs_fdatasync(loop, &fr->req, fd, t2_fs_async_cb)
-                          : uv_fs_fsync(loop, &fr->req, fd, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, datasync ? "fdatasync" : "fsync");
-    }
-
-    uv_fs_t req;
-    int r = datasync ? uv_fs_fdatasync(NULL, &req, fd, NULL) : uv_fs_fsync(NULL, &req, fd, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, datasync ? "fdatasync" : "fsync", NULL);
-    }
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, JS_ToBool(ctx, argv[1]) ? uv_fs_fdatasync(op.loop, op.req, fd, op.cb)
+                                                     : uv_fs_fsync(op.loop, op.req, fd, op.cb));
 }
 
 static JSValue t2_fs_utime(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     double atime, mtime;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToFloat64(ctx, &atime, argv[1]) || JS_ToFloat64(ctx, &mtime, argv[2])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        int ar = uv_fs_utime(t2_fs_loop(ctx), &fr->req, path, atime, mtime, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "utime");
-    }
-
-    int r = uv_fs_utime(NULL, &req, path, atime, mtime, NULL);
-
-    T2_FS_END_PATH(r, "utime");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_utime(op.loop, op.req, path, atime, mtime, op.cb));
 }
 
 /* --- ownership, modes and times on a descriptor --------------------------- */
@@ -961,44 +629,32 @@ static JSValue t2_fs_utime(JSContext *ctx, JSValue this_val, int argc, JSValue *
 // binding that already exists, and libuv has all of them. Pulled forward because
 // Node's own fs tests ask for them by name.
 
-static JSValue t2_fs_chown_impl(JSContext *ctx, JSValue this_val, int argc, JSValue *argv, int link) {
+static JSValue t2_fs_chown(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     int32_t uid, gid;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        uv_loop_t *loop = t2_fs_loop(ctx);
-        int ar = link ? uv_fs_lchown(loop, &fr->req, path, uid, gid, t2_fs_async_cb)
-                      : uv_fs_chown(loop, &fr->req, path, uid, gid, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, link ? "lchown" : "chown");
-    }
-
-    int r = link ? uv_fs_lchown(NULL, &req, path, uid, gid, NULL) : uv_fs_chown(NULL, &req, path, uid, gid, NULL);
-
-    T2_FS_END_PATH(r, link ? "lchown" : "chown");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
-}
-
-static JSValue t2_fs_chown(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    return t2_fs_chown_impl(ctx, this_val, argc, argv, 0);
+    return t2_fs_finish(&op, uv_fs_chown(op.loop, op.req, path, uid, gid, op.cb));
 }
 
 static JSValue t2_fs_lchown(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    return t2_fs_chown_impl(ctx, this_val, argc, argv, 1);
+    T2_FS_PATH(path, argv[0])
+
+    int32_t uid, gid;
+
+    if (JS_ToInt32(ctx, &uid, argv[1]) || JS_ToInt32(ctx, &gid, argv[2])) {
+        return JS_EXCEPTION;
+    }
+
+    T2_FS_OP(op, argv[3])
+
+    return t2_fs_finish(&op, uv_fs_lchown(op.loop, op.req, path, uid, gid, op.cb));
 }
 
 static JSValue t2_fs_fchown(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -1008,24 +664,9 @@ static JSValue t2_fs_fchown(JSContext *ctx, JSValue this_val, int argc, JSValue 
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        int ar = uv_fs_fchown(t2_fs_loop(ctx), &fr->req, fd, uid, gid, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "fchown");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_fchown(NULL, &req, fd, uid, gid, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "fchown", NULL);
-    }
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_fchown(op.loop, op.req, fd, uid, gid, op.cb));
 }
 
 static JSValue t2_fs_fchmod(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
@@ -1035,83 +676,36 @@ static JSValue t2_fs_fchmod(JSContext *ctx, JSValue this_val, int argc, JSValue 
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[2], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[2])
 
-    if (fr) {
-        int ar = uv_fs_fchmod(t2_fs_loop(ctx), &fr->req, fd, mode, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "fchmod");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_fchmod(NULL, &req, fd, mode, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "fchmod", NULL);
-    }
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_fchmod(op.loop, op.req, fd, mode, op.cb));
 }
 
 static JSValue t2_fs_futime(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     int32_t fd;
     double atime, mtime;
 
-    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToFloat64(ctx, &atime, argv[1]) ||
-        JS_ToFloat64(ctx, &mtime, argv[2])) {
+    if (t2_fs_get_fd(ctx, &fd, argv[0]) || JS_ToFloat64(ctx, &atime, argv[1]) || JS_ToFloat64(ctx, &mtime, argv[2])) {
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        int ar = uv_fs_futime(t2_fs_loop(ctx), &fr->req, fd, atime, mtime, t2_fs_async_cb);
-
-        return t2_fs_async_end(ctx, fr, ar, "futime");
-    }
-
-    uv_fs_t req;
-    int r = uv_fs_futime(NULL, &req, fd, atime, mtime, NULL);
-
-    uv_fs_req_cleanup(&req);
-
-    if (r < 0) {
-        return t2_throw_uv(ctx, r, "futime", NULL);
-    }
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_futime(op.loop, op.req, fd, atime, mtime, op.cb));
 }
 
 static JSValue t2_fs_lutime(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    T2_FS_PATH(path, argv[0])
+
     double atime, mtime;
 
-    T2_FS_BEGIN_PATH(0);
-
     if (JS_ToFloat64(ctx, &atime, argv[1]) || JS_ToFloat64(ctx, &mtime, argv[2])) {
-        JS_FreeCString(ctx, path);
         return JS_EXCEPTION;
     }
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[3], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[3])
 
-    if (fr) {
-        int ar = uv_fs_lutime(t2_fs_loop(ctx), &fr->req, path, atime, mtime, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "lutime");
-    }
-
-    int r = uv_fs_lutime(NULL, &req, path, atime, mtime, NULL);
-
-    T2_FS_END_PATH(r, "lutime");
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return JS_UNDEFINED;
+    return t2_fs_finish(&op, uv_fs_lutime(op.loop, op.req, path, atime, mtime, op.cb));
 }
 
 /* --- statfs ---------------------------------------------------------------- */
@@ -1132,28 +726,11 @@ static JSValue t2_statfs_object(JSContext *ctx, const void *raw) {
 }
 
 static JSValue t2_fs_statfs(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    T2_FS_BEGIN_PATH(0);
+    T2_FS_PATH(path, argv[0])
 
-    t2_fs_req_t *fr = t2_fs_async_begin(ctx, argv[1], JS_UNDEFINED, 0);
+    T2_FS_OP(op, argv[1])
 
-    if (fr) {
-        int ar = uv_fs_statfs(t2_fs_loop(ctx), &fr->req, path, t2_fs_async_cb);
-
-        JS_FreeCString(ctx, path);
-
-        return t2_fs_async_end(ctx, fr, ar, "statfs");
-    }
-
-    int r = uv_fs_statfs(NULL, &req, path, NULL);
-
-    T2_FS_END_PATH(r, "statfs");
-
-    JSValue ret = t2_statfs_object(ctx, req.ptr);
-
-    uv_fs_req_cleanup(&req);
-    JS_FreeCString(ctx, path);
-
-    return ret;
+    return t2_fs_finish(&op, uv_fs_statfs(op.loop, op.req, path, op.cb));
 }
 
 /* --- constants ------------------------------------------------------------ */

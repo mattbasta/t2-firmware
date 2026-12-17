@@ -87,3 +87,36 @@ came from a build made before section 2 was finished; which test started it was
 not established, and six runs of the current build did not reproduce it.
 `test/node-suite/run.py` now limits each process to 2 GB, kills whatever a test
 leaves running, and says which test it was.
+
+## 5. Memory safety of our C
+
+Done before `https`, because that is where strangers' bytes start to matter. The
+rules are in [c-rules.md](c-rules.md), along with why the code stays in C.
+
+- **Ownership.** `src/own.h` has the compiler free what a scope owns, and the
+  native layer is rewritten on it. `fs.c` went from 1,258 lines to 835.
+  `scripts/c-check.py` finds 96 places in the old code that break the rules.
+- **Memory checks.** `scripts/build-sanitized.sh` makes a debug build with ASan
+  and UBSan, and CI runs every suite on it. The first attempt at this reported
+  nothing wrong and was not checking our own sources, only the libraries. The
+  script now fails if any of them is left out.
+- **Fuzzing.** `test/fuzz` feeds the HTTP parser mutated input and misbehaving
+  callbacks, and checks that a message reads the same however it was split.
+- **Stack protection** is on for every build. On the board it costs 97 KB and
+  about 3% of HTTP throughput.
+
+What this found, all fixed:
+
+| Bug | How it was reached |
+| --- | --- |
+| A read wrote into freed memory | `buffer.buffer.transfer()` while `fs.read` was using it |
+| A write sent freed memory | the same, with a socket |
+| A callback was freed while it ran | replacing a handle's read callback from inside it |
+| llhttp read past the end of a constant | `execute()` on a parser from inside its own callback |
+| The process aborted | using a handle after closing it |
+| With stdout closed, the event loop's own descriptor became number 1 | `node script.js >&-` |
+| `exec()` with a timeout waited for what the shell had started | any command that outlives its shell |
+
+The last two are not memory bugs. The sanitized build is a debug build, where
+libuv checks its assertions, and slow enough to lose a race the tests had been
+winning.

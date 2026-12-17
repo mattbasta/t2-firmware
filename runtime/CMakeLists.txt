@@ -8,6 +8,42 @@ option(T2_STATIC_DL_STUB
     "Link a dlsym() stub: required for static musl binaries on MIPS, where libc's dlsym crashes"
     OFF)
 
+option(T2_STACK_PROTECTOR
+    "A canary in every function with a buffer on its stack: a write past the end stops the process"
+    ON)
+
+# Everything, and not only ours: most of the code that parses anything is not.
+# It costs 94 KB and about 3% of HTTP throughput on the board. Trapping on array
+# bounds and zeroing every local were measured with it, at 172 KB and 7%, and
+# left out.
+if(T2_STACK_PROTECTOR AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fstack-protector-strong)
+endif()
+
+option(T2_SANITIZE
+    "Build everything with AddressSanitizer and UBSan; see docs/c-rules.md. Never for the board"
+    OFF)
+
+# The flags our own targets need. txiki sets its sanitizer flags at the scope of
+# its own directory, so they reach its sources and its CLI and stop there: with
+# BUILD_WITH_ASAN alone our C is compiled without them, and a clean run says
+# nothing about it. scripts/build-sanitized.sh checks that this holds.
+add_library(t2-flags INTERFACE)
+if(T2_SANITIZE)
+    set(BUILD_WITH_ASAN ON CACHE BOOL "" FORCE)
+    set(BUILD_WITH_UBSAN ON CACHE BOOL "" FORCE)
+    set(BUILD_WITH_MIMALLOC OFF CACHE BOOL "" FORCE)
+    set(T2_SANITIZE_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    target_compile_options(t2-flags INTERFACE ${T2_SANITIZE_FLAGS})
+    target_link_options(t2-flags INTERFACE ${T2_SANITIZE_FLAGS})
+
+    # txiki builds with -Werror, and the sanitizers change what gcc can see of
+    # a strncpy() that is correct.
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        add_compile_options(-Wno-stringop-truncation)
+    endif()
+endif()
+
 add_subdirectory(deps/txiki.js)
 
 # `node`: txiki's core linked as a library, with our own entrypoint on top —
@@ -17,6 +53,7 @@ add_subdirectory(deps/txiki.js)
 add_executable(t2-node
     src/main.c
     src/natives.c
+    src/own.c
     src/fs.c
     src/constants.c
     src/net.c
@@ -31,7 +68,7 @@ add_executable(t2-node
     src/bundles/core_modules.c
 )
 target_include_directories(t2-node PRIVATE src deps/llhttp/include)
-target_link_libraries(t2-node tjs)
+target_link_libraries(t2-node tjs t2-flags)
 set_target_properties(t2-node PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
@@ -67,3 +104,30 @@ if(BUILD_WITH_STRIP AND CMAKE_STRIP)
 endif()
 
 set_target_properties(tjs-cli PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# The HTTP parser on its own, fed by runtime/test/fuzz/driver.c. Sanitized
+# builds only: without them a fuzzer only finds what crashes.
+if(T2_SANITIZE)
+    add_executable(t2-fuzz-http EXCLUDE_FROM_ALL
+        test/fuzz/http.c
+        test/fuzz/driver.c
+        src/http.c
+        src/own.c
+        deps/llhttp/src/api.c
+        deps/llhttp/src/http.c
+        deps/llhttp/src/llhttp.c
+    )
+    target_include_directories(t2-fuzz-http PRIVATE src deps/llhttp/include)
+    target_link_libraries(t2-fuzz-http tjs t2-flags)
+    set_target_properties(t2-fuzz-http PROPERTIES
+        C_STANDARD 11
+        OUTPUT_NAME fuzz-http
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    )
+    # Coverage of what is being fuzzed, which is what the driver steers by.
+    set_source_files_properties(
+        src/http.c deps/llhttp/src/api.c deps/llhttp/src/http.c deps/llhttp/src/llhttp.c
+        TARGET_DIRECTORY t2-fuzz-http
+        PROPERTIES COMPILE_OPTIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,t2-fuzz-http>:-fsanitize-coverage=trace-pc>"
+    )
+endif()

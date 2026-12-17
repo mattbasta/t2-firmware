@@ -25,8 +25,6 @@
 #include <stdlib.h>
 #include <uv.h>
 
-#define T2_COUNTOF(x) (sizeof(x) / sizeof((x)[0]))
-
 typedef struct {
     t2_live_t live; /* first, so a t2_live_t* is a t2_timer_t* */
     JSContext *ctx;
@@ -59,10 +57,7 @@ static void t2_timer_disarm(t2_timer_t *t) {
     t->armed = 0;
     t2_live_remove(&t->live);
 
-    JSValue self = t->self;
-
-    t->self = JS_UNDEFINED;
-    JS_FreeValue(t->ctx, self);
+    JS_FreeValue(t->ctx, t2_take(&t->self));
 }
 
 static void t2_timer_teardown(t2_live_t *live) {
@@ -76,16 +71,11 @@ static void t2_timer_cb(uv_timer_t *handle) {
     t2_timer_t *t = handle->data;
     JSContext *ctx = t->ctx;
 
-    /* The callback may stop or restart this very timer, so hold it across. */
-    JSValue callback = JS_DupValue(ctx, t->callback);
-    JSValue ret = JS_Call(ctx, callback, JS_UNDEFINED, 0, NULL);
+    /* The callback may stop this very timer, which drops the reference that
+     * keeps `t` alive, and there is a question to ask of it afterwards. */
+    T2_LOCAL(self, ctx, JS_DupValue(ctx, t->self));
 
-    if (JS_IsException(ret)) {
-        t2_report_exception(ctx, "a timer callback");
-    }
-
-    JS_FreeValue(ctx, ret);
-    JS_FreeValue(ctx, callback);
+    t2_call(ctx, t->callback, 0, NULL, "a timer callback");
 
     /* libuv stops a one-shot timer before calling us. If the callback did not
      * restart it, this was its last firing. */
@@ -124,17 +114,15 @@ static JSClassDef t2_timer_class = {
 
 /* timer(callback) -> handle. Not started. */
 static JSValue t2_timer_new(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
-    JSValue obj = JS_NewObjectClass(ctx, t2_timer_class_id);
+    T2_LOCAL(obj, ctx, JS_NewObjectClass(ctx, t2_timer_class_id));
 
     if (JS_IsException(obj)) {
-        return obj;
+        return JS_EXCEPTION;
     }
 
     t2_timer_t *t = calloc(1, sizeof(*t));
 
     if (!t) {
-        JS_FreeValue(ctx, obj);
-
         return JS_ThrowOutOfMemory(ctx);
     }
 
@@ -149,7 +137,7 @@ static JSValue t2_timer_new(JSContext *ctx, JSValue this_val, int argc, JSValue 
 
     JS_SetOpaque(obj, t);
 
-    return obj;
+    return JS_DupValue(ctx, obj);
 }
 
 /* start(delayMs, repeatMs) — also restarts, which is what refresh() is. */
@@ -240,16 +228,7 @@ static struct {
 } t2_immediate;
 
 static void t2_immediate_check_cb(uv_check_t *handle) {
-    JSContext *ctx = t2_immediate.ctx;
-    JSValue callback = JS_DupValue(ctx, t2_immediate.callback);
-    JSValue ret = JS_Call(ctx, callback, JS_UNDEFINED, 0, NULL);
-
-    if (JS_IsException(ret)) {
-        t2_report_exception(ctx, "an immediate callback");
-    }
-
-    JS_FreeValue(ctx, ret);
-    JS_FreeValue(ctx, callback);
+    t2_call(t2_immediate.ctx, t2_immediate.callback, 0, NULL, "an immediate callback");
 }
 
 /* Exists only to keep the loop from blocking in poll while immediates wait. */
@@ -264,8 +243,7 @@ static void t2_immediate_teardown(t2_live_t *live) {
     t2_immediate.initialized = 0;
     t2_live_remove(&t2_immediate.live);
 
-    JS_FreeValue(t2_immediate.ctx, t2_immediate.callback);
-    t2_immediate.callback = JS_UNDEFINED;
+    JS_FreeValue(t2_immediate.ctx, t2_take(&t2_immediate.callback));
 
     uv_close((uv_handle_t *) &t2_immediate.check, NULL);
     uv_close((uv_handle_t *) &t2_immediate.idle, NULL);
