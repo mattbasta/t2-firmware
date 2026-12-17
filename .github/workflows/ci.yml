@@ -119,6 +119,8 @@ jobs:
         run: |
           sudo unshare --net -- \
             sh -c 'runtime/scripts/build-cross.sh build/sdk build/mipsel'
+          # Built as root, and the engine tests below build next to it.
+          sudo chown -R "$(id -u):$(id -g)" build
       - name: Size gate
         if: steps.guard.outputs.ready == 'true'
         run: |
