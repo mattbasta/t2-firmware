@@ -92,7 +92,8 @@ jobs:
 
   runtime-cross:
     name: runtime cross-build (mipsel_24kc, offline) + QEMU smoke + size gate
-    runs-on: ubuntu-latest
+    # Not latest: from 26.04 there is no qemu-user-static.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }

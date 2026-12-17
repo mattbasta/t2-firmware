@@ -301,8 +301,7 @@ test-http-websocket-mask-fast.js SyntaxError: unexpected token in expression: '%
 test-http-websocket-mask-immutable.js AssertionError: Missing expected exception.
 test-net-autoselectfamily-attempt-timeout-cli-option.js TypeError: not a function
 test-net-autoselectfamily-attempt-timeout-default-value.js TypeError: not a function
-test-net-autoselectfamily-default.js TypeError: not a function
-test-net-autoselectfamily.js Error: ENETUNREACH: network is unreachable, connect
+test-net-autoselectfamily-commandline-option.js AssertionError: function should not have been called at    at apply (native)
 test-net-better-error-messages-path.js { AssertionError: Missing expected exception.
 test-net-blocklist.js TypeError: not a function
 test-net-boundsocket-transfer-worker.js { Error: Cannot find module 'worker_threads'
@@ -352,8 +351,6 @@ test-net-server-listen-options.js { AssertionError: Missing expected exception.
 test-net-server-listen-path.js { AssertionError: 0 notStrictEqual 0
 test-net-server-nodelay.js { AssertionError: function should not have been called at    at apply (native)
 test-net-server-transfer-worker.js { Error: Cannot find module 'worker_threads'
-test-net-socket-connect-invalid-autoselectfamily.js { AssertionError: Missing expected exception.
-test-net-socket-connect-invalid-autoselectfamilyattempttimeout.js { AssertionError: Missing expected exception.
 test-net-socket-connecting.js { AssertionError: undefined strictEqual true
 test-net-socket-constructor.js { Error: Cannot find module 'cluster'
 test-net-socket-ready-without-cb.js { Error: EINVAL: invalid argument, bind

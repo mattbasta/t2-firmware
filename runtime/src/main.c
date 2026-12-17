@@ -23,6 +23,15 @@
 extern const uint8_t t2__entry[];
 extern const uint32_t t2__entry_size;
 
+#ifdef __SANITIZE_ADDRESS__
+/* Asking for more memory than there is fails, as it does in every other build.
+ * ASan would otherwise end the process where malloc() returns NULL, and what
+ * happens after that is worth checking too. */
+const char *__asan_default_options(void) {
+    return "allocator_may_return_null=1";
+}
+#endif
+
 /* A program can be started with its standard descriptors closed, and the next
  * things opened then take their numbers. Those would be the event loop's, so
  * console.log() would write to an epoll descriptor, or to the first file the

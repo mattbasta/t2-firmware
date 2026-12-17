@@ -80,6 +80,12 @@ Present, working, and cheaper than Node's.
 | `console` colors | None. Node colors `console.log` output on a terminal; this never does. `Console`'s `colorMode` and `inspectOptions` are accepted and ignored. |
 | `process.stdout`, `process.stderr` | Real `Writable` streams, and every write is synchronous whatever the destination — a file, a terminal or a pipe. That is Node's behavior on Linux and it is why output written just before `process.exit()` is not lost. They are not `tty.WriteStream` or `net.Socket` instances underneath: on a terminal they carry `columns`, `rows`, `getWindowSize`, the cursor methods and `'resize'`, but `instanceof tty.WriteStream` is false. |
 
+### `net`
+
+- A custom `lookup` may answer with one address, as `(err, address, family)`,
+  even when it was asked for all of them. Node reports an invalid address. Code
+  written before `autoSelectFamily` does this.
+
 ### `ArrayBuffer`
 
 - `transfer()`, `resize()` and transfer lists throw a `TypeError` for a buffer

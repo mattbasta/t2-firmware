@@ -14,6 +14,7 @@
 
 const { Duplex, addAbortSignal } = require('stream');
 const EventEmitter = require('events');
+const { validateBoolean, validateInt32 } = require('internal/validators');
 
 const binding = __native.net;
 
@@ -123,6 +124,37 @@ function withEndpoint(err, syscall, address, port, detailed) {
     }
 
     return err;
+}
+
+// Whether to try all of a name's addresses, and how long to wait for one before
+// moving on. Node's defaults.
+let defaultAutoSelect = true;
+let defaultAttemptTimeout = 500;
+
+function attemptTimeout(value, name) {
+    validateInt32(value, name, 1);
+
+    return Math.max(value, 10);
+}
+
+// One of each family in turn, starting with the family that was listed first, so
+// that a family that does not work here costs one wait and not several.
+function takingTurns(addresses) {
+    const first = addresses.filter(each => isIP(each.address) === isIP(addresses[0].address));
+    const second = addresses.filter(each => !first.includes(each));
+    const order = [];
+
+    for (let i = 0; i < Math.max(first.length, second.length); i++) {
+        order.push(...first.slice(i, i + 1), ...second.slice(i, i + 1));
+    }
+
+    return order;
+}
+
+function timedOut(address, port) {
+    const err = new Error(`connect ETIMEDOUT ${address}:${port}`);
+
+    return Object.assign(err, { errno: -110, code: 'ETIMEDOUT', syscall: 'connect', address, port });
 }
 
 // A callback reaching us from a libuv callback has nowhere to throw, so
@@ -315,6 +347,18 @@ inherit(Socket, Duplex, class {
             throw invalidArg('options.lookup', 'function', options.lookup);
         }
 
+        const autoSelect = options.autoSelectFamily ?? defaultAutoSelect;
+
+        validateBoolean(autoSelect, 'options.autoSelectFamily');
+
+        if (options.autoSelectFamilyAttemptTimeout !== undefined) {
+            options = {
+                ...options,
+                autoSelectFamilyAttemptTimeout: attemptTimeout(
+                    options.autoSelectFamilyAttemptTimeout, 'options.autoSelectFamilyAttemptTimeout')
+            };
+        }
+
         // A net.Socket outlives its connection: code reconnects the same object
         // from its own 'close' handler. Without this the stream stays destroyed,
         // so the new handle connects and then nothing reads from it.
@@ -336,16 +380,24 @@ inherit(Socket, Duplex, class {
 
         if (options.path) {
             this._adopt(binding.pipe());
-            this._connectHandle(options.path, undefined);
+            this._connectHandle(this._handle, options.path, undefined, options, err => {
+                this.connecting = false;
+
+                if (err) {
+                    this.destroy(err);
+                } else {
+                    this._afterConnect(true);
+                }
+            });
         } else if (isIP(options.host ?? '') !== 0) {
-            this._adopt(binding.tcp());
-            this._connectHandle(options.host, options.port, options);
+            this._connectToFirst([{ address: options.host, family: isIP(options.host) }], options);
         } else {
             // A name, so it has to be resolved first — the one asynchronous step
             // before the connect itself. options.lookup replaces the resolver,
             // which is how callers pin, cache or fake DNS.
             const host = options.host ?? 'localhost';
             const family = options.family ?? 0;
+            const all = autoSelect && family !== 4 && family !== 6 && !options.localAddress;
 
             const resolved = guard((err, address, addressFamily) => {
                 // Destroyed while the lookup was out: there is nothing to
@@ -356,7 +408,13 @@ inherit(Socket, Duplex, class {
                     return;
                 }
 
-                this.emit('lookup', err ?? null, address, addressFamily, host);
+                // A lookup written before there was an `all` answers with one
+                // address whatever it was asked. Node has stopped taking that.
+                const found = !err && Array.isArray(address) ? address : [{ address, family: addressFamily }];
+
+                for (const each of found) {
+                    this.emit('lookup', err ?? null, each.address, each.family, host);
+                }
 
                 if (err) {
                     this.connecting = false;
@@ -365,8 +423,11 @@ inherit(Socket, Duplex, class {
                     return;
                 }
 
-                if (isIP(address) === 0) {
-                    const invalid = new TypeError(`Invalid IP address: ${address}`);
+                const usable = found.filter((each, i) => isIP(each.address) !== 0 &&
+                    found.findIndex(other => other.address === each.address) === i);
+
+                if (usable.length === 0) {
+                    const invalid = new TypeError(`Invalid IP address: ${found[0]?.address}`);
 
                     invalid.code = 'ERR_INVALID_IP_ADDRESS';
                     this.connecting = false;
@@ -375,8 +436,7 @@ inherit(Socket, Duplex, class {
                     return;
                 }
 
-                this._adopt(binding.tcp());
-                this._connectHandle(address, options.port, options);
+                this._connectToFirst(takingTurns(usable), options);
             });
 
             // dns is required here rather than at the top: it requires net for
@@ -384,7 +444,7 @@ inherit(Socket, Duplex, class {
             // resolve anything.
             const lookup = options.lookup ?? require('dns').lookup;
 
-            lookup(host, { family, hints: options.hints ?? 0, all: false }, resolved);
+            lookup(host, { family, hints: options.hints ?? 0, all }, resolved);
         }
 
         return this;
@@ -400,31 +460,136 @@ inherit(Socket, Duplex, class {
         }
     }
 
-    _connectHandle(target, port, { localAddress, localPort } = {}) {
-        if (localAddress || localPort) {
+    // Connects to the first of these that answers. A name often has an IPv6
+    // address on a network that has no IPv6, so one that fails, or says nothing
+    // for a while, is given up for the next.
+    _connectToFirst(addresses, options) {
+        const { port } = options;
+        const patience = options.autoSelectFamilyAttemptTimeout ?? defaultAttemptTimeout;
+        const several = addresses.length > 1;
+        const errors = [];
+
+        if (several) {
+            this.autoSelectFamilyAttemptedAddresses = [];
+        }
+
+        const attempt = index => {
+            // The last event may have had a listener that destroyed this.
+            if (this.destroyed || !this.connecting) {
+                return;
+            }
+
+            if (index === addresses.length) {
+                let err = errors[0];
+
+                if (several) {
+                    err = new AggregateError(errors);
+                    err.code = errors[0].code;
+                }
+
+                this.connecting = false;
+                this.destroy(err);
+
+                return;
+            }
+
+            const { address } = addresses[index];
+            const family = isIP(address);
+            const handle = binding.tcp();
+            const current = () => this._handle === handle && this.connecting;
+
+            const giveUp = (event, err) => {
+                clearTimeout(this._attemptTimer);
+                errors.push(err);
+
+                // The last one is left for destroy(), which closes it and
+                // reports that it has.
+                if (index < addresses.length - 1) {
+                    this._handle = null;
+                    handle.close(() => {});
+                }
+
+                this.emit(event, address, port, family, err);
+                attempt(index + 1);
+            };
+
+            this._adopt(handle);
+            this.autoSelectFamilyAttemptedAddresses?.push(`${address}:${port}`);
+            this.emit('connectionAttempt', address, port, family);
+
+            if (!current()) {
+                return;
+            }
+
+            if (index < addresses.length - 1) {
+                this._attemptTimer = setTimeout(() => {
+                    if (current()) {
+                        giveUp('connectionAttemptTimeout', timedOut(address, port));
+                    }
+                }, patience);
+
+                if (!this._refed) {
+                    this._attemptTimer.unref();
+                }
+            }
+
+            this._connectHandle(handle, address, port, options, err => {
+                if (!current()) {
+                    return;
+                }
+
+                if (err) {
+                    giveUp('connectionAttemptFailed', err);
+
+                    return;
+                }
+
+                clearTimeout(this._attemptTimer);
+                this.connecting = false;
+                this._afterConnect(true);
+            });
+        };
+
+        attempt(0);
+    }
+
+    // Calls done exactly once, with the error if there is one: the handle throws
+    // what the system refused at once, such as an address with no route to it,
+    // and calls back with what went wrong later.
+    _connectHandle(handle, target, port, { localAddress, localPort }, done) {
+        if (port !== undefined && (localAddress || localPort)) {
             const from = localAddress || (isIP(target) === 6 ? '::' : '0.0.0.0');
 
             try {
-                this._handle.bind(from, localPort ?? 0);
+                handle.bind(from, localPort ?? 0);
             } catch (err) {
-                this.connecting = false;
-                this.destroy(withEndpoint(err, 'bind', from, localPort, false));
+                done(withEndpoint(err, 'bind', from, localPort, false));
 
                 return;
             }
         }
 
-        this._handle.connect(String(target), port ?? 0, guard(err => {
-            this.connecting = false;
-
-            if (err) {
-                this.destroy(withEndpoint(err, 'connect', String(target), port, false));
-
-                return;
+        try {
+            handle.connect(String(target), port ?? 0, guard(err => {
+                done(err && withEndpoint(err, 'connect', String(target), port, false));
+            }));
+        } catch (err) {
+            if (err.syscall !== 'connect') {
+                throw err; // not the system's answer, but a mistake of ours
             }
 
-            this._afterConnect(true);
-        }));
+            let local;
+
+            try {
+                local = handle.sockname(false);
+            } catch {
+                // No socket was made, so it has no name.
+            }
+
+            withEndpoint(err, 'connect', String(target), port, false);
+            err.message += ` - Local (${local?.address}:${local?.port})`;
+            done(err);
+        }
     }
 
     _afterConnect(emit) {
@@ -645,6 +810,7 @@ inherit(Socket, Duplex, class {
         this.connecting = false;
         this._stopReading();
         this._clearTimeout();
+        clearTimeout(this._attemptTimer);
 
         const handle = this._handle;
         const server = this._server;
@@ -1202,5 +1368,14 @@ module.exports = {
     isIP,
     isIPv4,
     isIPv6,
+    getDefaultAutoSelectFamily: () => defaultAutoSelect,
+    setDefaultAutoSelectFamily(value) {
+        validateBoolean(value, 'value');
+        defaultAutoSelect = value;
+    },
+    getDefaultAutoSelectFamilyAttemptTimeout: () => defaultAttemptTimeout,
+    setDefaultAutoSelectFamilyAttemptTimeout(value) {
+        defaultAttemptTimeout = attemptTimeout(value, 'value');
+    },
     _normalizeArgs: normalizeArgs
 };

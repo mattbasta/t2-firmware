@@ -192,6 +192,84 @@ async function hostnameResolution() {
     await serverClosed;
 }
 
+// A name with several addresses, not all of which work. What is usual is an IPv6
+// address on a network that has no IPv6.
+async function severalAddresses() {
+    const server = net.createServer(conn => conn.on('error', () => {}).resume().end('found'));
+
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+
+    const { port } = server.address();
+    const lookup = (...addresses) => (host, options, callback) => {
+        eq(options.all, true, 'the lookup is asked for all the addresses');
+        setImmediate(callback, null, addresses.map(address => ({ address, family: net.isIP(address) })));
+    };
+
+    // Nothing listens on these, and 2001:db8:: is nowhere: refused, unreachable
+    // or silent, depending on the network.
+    for (const broken of [['127.0.0.2'], ['::1'], ['2001:db8::1'], ['2001:db8::1', '2001:db8::2', '::1']]) {
+        const client = net.connect({
+            port, host: 'several', lookup: lookup(...broken, '127.0.0.1'), autoSelectFamilyAttemptTimeout: 100
+        });
+        const looked = [];
+        let text = '';
+
+        client.on('lookup', (err, address) => looked.push(address));
+        client.setEncoding('utf8');
+        client.on('data', chunk => { text += chunk; });
+        client.write('written before connecting');
+        await once(client, 'close');
+
+        eq(text, 'found', `reaches the address that works, after ${broken}`);
+        eq(looked.length, broken.length + 1, "and 'lookup' is emitted for each");
+        eq(client.remoteAddress === undefined || client.remoteAddress === '127.0.0.1', true, 'and that is where it is');
+    }
+
+    const order = net.connect({
+        port, host: 'several', lookup: lookup('::1', '2001:db8::1', '::1', '127.0.0.2', '127.0.0.1'), autoSelectFamilyAttemptTimeout: 100
+    });
+
+    await once(order, 'connect');
+    eq(order.autoSelectFamilyAttemptedAddresses.join(),
+       [`::1:${port}`, `127.0.0.2:${port}`, `2001:db8::1:${port}`, `127.0.0.1:${port}`].join(), 'families take turns, and none is tried twice');
+    order.destroy();
+    server.close();
+    await once(server, 'close');
+
+    const none = net.connect({ port, host: 'several', lookup: lookup('::1', '127.0.0.1') });
+    const err = await once(none, 'error');
+
+    eq(err.constructor.name, 'AggregateError', 'when none works the error has all of them');
+    eq(err.errors.length, 2, 'one for each address');
+    eq(err.code, err.errors[0].code, 'and the code of the first');
+    eq(err.errors[1].message, `connect ECONNREFUSED 127.0.0.1:${port}`, 'which are ordinary errors');
+
+    // Destroyed half way through: nothing may go on trying.
+    const given = net.connect({ port, host: 'several', lookup: lookup('::1', '127.0.0.1') });
+
+    given.on('error', () => eq(true, false, 'a destroyed socket has nothing to report'));
+    given.once('connectionAttempt', () => process.nextTick(() => given.destroy()));
+    await once(given, 'close');
+    eq(given.autoSelectFamilyAttemptedAddresses.length, 1, 'destroying it stops the attempts');
+}
+
+// What the system refuses at once is an error event like any other. It used to
+// be thrown, from inside the lookup, where nothing could catch it.
+async function refusedAtOnce() {
+    for (const options of [
+        { host: '255.255.255.255' },
+        { host: 'a-name', lookup: (host, opts, callback) => setImmediate(callback, null, [{ address: '255.255.255.255', family: 4 }]) }
+    ]) {
+        const client = net.connect({ port: 80, ...options });
+        const err = await once(client, 'error');
+
+        eq(err.syscall, 'connect', `an address that cannot be connected to is an error event (${err.code})`);
+        eq(err.address, '255.255.255.255', 'that says which');
+        eq(client.destroyed, true, 'and destroys the socket');
+    }
+}
+
 async function errorPaths() {
     const missing = net.createConnection({ path: path.join(dir, 'not-there.sock') });
     const err = await once(missing, 'error');
@@ -601,6 +679,8 @@ async function main() {
     await unixSocketRoundTrip();
     await tcpRoundTrip();
     await hostnameResolution();
+    await severalAddresses();
+    await refusedAtOnce();
     await errorPaths();
     await endpointErrors();
     await lifecycle();
