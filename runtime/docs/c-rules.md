@@ -84,7 +84,8 @@ from the filesystem is checked against a limit before it becomes a `size_t`.
   instrumented. The first sanitized run of this project was clean because ours
   were not.
 - **`test/native.js`** uses the native layer the way nobody should: handles after
-  they close, buffers detached mid-read, methods in random order.
+  they close, buffers detached mid-read, methods in random order. It also runs
+  TLS handshakes with the bytes changed on the way.
 - **`test/fuzz`** does the same for the HTTP parser, which is the code that reads
   whatever a stranger sends. See the top of `test/fuzz/http.c` for what an input
   is. `fuzz-http -seconds=60 runtime/test/fuzz/corpus/http` runs it, and

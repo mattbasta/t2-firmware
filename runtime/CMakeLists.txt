@@ -44,6 +44,16 @@ if(T2_SANITIZE)
     endif()
 endif()
 
+# Lets tls.c look up the root certificate a connection needs instead of parsing
+# all of them. It changes the layout of mbedTLS's structs, so everything that
+# includes its headers has to be told, txiki and libwebsockets included.
+add_compile_definitions(MBEDTLS_X509_TRUSTED_CERTIFICATE_CALLBACK)
+
+# Where mbedTLS gets its randomness without glibc. Its default, /dev/random, waits
+# for minutes at a time on the kernel the Tessel has. The other one does not wait
+# even when it should, just after booting; t2_crypto_ready() in src/tls.c does.
+add_compile_definitions(MBEDTLS_PLATFORM_DEV_RANDOM="/dev/urandom")
+
 add_subdirectory(deps/txiki.js)
 
 # `node`: txiki's core linked as a library, with our own entrypoint on top —
@@ -61,6 +71,7 @@ add_executable(t2-node
     src/process.c
     src/os.c
     src/http.c
+    src/tls.c
     deps/llhttp/src/api.c
     deps/llhttp/src/http.c
     deps/llhttp/src/llhttp.c
@@ -68,6 +79,9 @@ add_executable(t2-node
     src/bundles/core_modules.c
 )
 target_include_directories(t2-node PRIVATE src deps/llhttp/include)
+# For cacert.h, the one private header of txiki's we use: the root certificates
+# are already in the binary, and a second copy would be 220 KB.
+target_include_directories(t2-node PRIVATE deps/txiki.js/src)
 target_link_libraries(t2-node tjs t2-flags)
 set_target_properties(t2-node PROPERTIES
     C_STANDARD 11

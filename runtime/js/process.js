@@ -413,6 +413,20 @@ export function createProcess(native, argv) {
         release: Object.freeze({ name: 'node' }),
         // Build configuration, in Node's shape. Nothing was configured with gyp,
         // so it is empty — but code reads process.config.variables unguarded.
+        features: Object.freeze({
+            inspector: false,
+            debug: false,
+            uv: true,
+            ipv6: true,
+            openssl_is_boringssl: false,
+            tls_alpn: true,
+            tls_sni: true,
+            tls_ocsp: false,
+            tls: true,
+            cached_builtins: true,
+            require_module: false,
+            typescript: false
+        }),
         config: Object.freeze({ target_defaults: Object.freeze({}), variables: Object.freeze({}) }),
 
         cwd: () => resolve(tjs.cwd),

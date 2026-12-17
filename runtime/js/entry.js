@@ -76,7 +76,7 @@ function registerCoreModules() {
         { phase: 'Phase 2', doc: 'runtime/docs/phase2-plan.md',
             names: ['fs', 'net', 'child_process', 'os', 'tty', 'dns', 'constants'] },
         { phase: 'Phase 3', doc: 'runtime/docs/phase3-plan.md',
-            names: ['http', 'https', 'crypto', 'zlib', 'dgram', 'tls'] }
+            names: ['crypto', 'zlib', 'dgram'] }
     ];
 
     for (const { phase, doc, names } of pending) {
@@ -444,6 +444,7 @@ function main() {
         process: native.process,
         os: native.os,
         http: native.http,
+        tls: native.tls,
         constants: native.constants,
         handleUncaught,
         omitted,
@@ -474,11 +475,20 @@ function main() {
             cliOptions['--insecure-http-parser'] = !option.startsWith('--no-');
         } else if (option === '--max-http-header-size' && /^\d+$/.test(value)) {
             cliOptions[option] = Number(value);
+        } else if (/^--tls-(min-v1\.[0-3]|max-v1\.[23])$/.test(option) && value === undefined) {
+            cliOptions[option] = true;
+        } else if (option === '--tls-cipher-list' && value) {
+            cliOptions[option] = value;
         } else {
             break;
         }
 
         process.execArgv.push(args.shift());
+    }
+
+    if (cliOptions['--tls-min-v1.3'] && cliOptions['--tls-max-v1.2']) {
+        console.error(`${process.argv[0]}: either --tls-min-v1.3 or --tls-max-v1.2 can be used, not both`);
+        process.exit(9);
     }
 
     if (args.length === 0 || args[0] === '-') {

@@ -26,8 +26,10 @@ exports.primordials = {
     Number,
     Promise,
     RangeError,
+    RegExp,
     String,
     Symbol,
+    SyntaxError,
     TypeError,
     Uint8Array,
     decodeURIComponent,
@@ -35,12 +37,15 @@ exports.primordials = {
     ArrayBufferIsView: ArrayBuffer.isView,
     ArrayIsArray: Array.isArray,
     ArrayPrototypeFill: uncurry(Array.prototype.fill),
+    ArrayPrototypeFilter: uncurry(Array.prototype.filter),
+    ArrayPrototypeForEach: uncurry(Array.prototype.forEach),
     ArrayPrototypeIncludes: uncurry(Array.prototype.includes),
     ArrayPrototypeIndexOf: uncurry(Array.prototype.indexOf),
     ArrayPrototypeJoin: uncurry(Array.prototype.join),
     ArrayPrototypeMap: uncurry(Array.prototype.map),
     ArrayPrototypePop: uncurry(Array.prototype.pop),
     ArrayPrototypePush: uncurry(Array.prototype.push),
+    ArrayPrototypeShift: uncurry(Array.prototype.shift),
     ArrayPrototypeSlice: uncurry(Array.prototype.slice),
     ArrayPrototypeSplice: uncurry(Array.prototype.splice),
     ArrayPrototypeUnshift: uncurry(Array.prototype.unshift),
@@ -49,6 +54,7 @@ exports.primordials = {
     FunctionPrototypeBind: uncurry(bind),
     FunctionPrototypeCall: uncurry(call),
     FunctionPrototypeSymbolHasInstance: uncurry(Function.prototype[Symbol.hasInstance]),
+    JSONParse: JSON.parse,
     JSONStringify: JSON.stringify,
     MathAbs: Math.abs,
     MathFloor: Math.floor,
@@ -75,13 +81,16 @@ exports.primordials = {
     PromiseResolve: Promise.resolve.bind(Promise),
     PromiseWithResolvers: Promise.withResolvers.bind(Promise),
     ReflectApply: Reflect.apply,
+    ReflectConstruct: Reflect.construct,
     ReflectOwnKeys: Reflect.ownKeys,
     RegExpPrototypeExec: uncurry(RegExp.prototype.exec),
+    StringFromCharCode: String.fromCharCode,
     StringPrototypeEndsWith: uncurry(String.prototype.endsWith),
     StringPrototypeIncludes: uncurry(String.prototype.includes),
     StringPrototypeIndexOf: uncurry(String.prototype.indexOf),
     StringPrototypeSlice: uncurry(String.prototype.slice),
     StringPrototypeSplit: uncurry(String.prototype.split),
+    StringPrototypeStartsWith: uncurry(String.prototype.startsWith),
     StringPrototypeToLowerCase: uncurry(String.prototype.toLowerCase),
     StringPrototypeToUpperCase: uncurry(String.prototype.toUpperCase),
     StringPrototypeTrim: uncurry(String.prototype.trim),
@@ -104,7 +113,8 @@ exports.primordials = {
         }
     },
     SafeMap: Map,
-    SafeSet: Set
+    SafeSet: Set,
+    SafeWeakMap: WeakMap
 };
 
 // XOR with a repeating four-byte key, packed low byte first: WebSocket framing.
@@ -128,6 +138,19 @@ function mask(source, output, offset, length, key) {
     return true;
 }
 
+// An address as it is always written, so that two can be compared, or undefined
+// if it is not one.
+function canonicalizeIP(address) {
+    const family = require('net').isIP(address);
+
+    if (family !== 6) {
+        return family === 4 ? address : undefined;
+    }
+
+    // A scope only means something on this machine, and URLs have no place for it.
+    return new URL(`http://[${address.split('%')[0]}]`).hostname.slice(1, -1);
+}
+
 // Node's C++ bindings, by the names its lib/ asks for. Only the ones a
 // harvested file reaches for exist, and each is a module of its own so that
 // asking for one does not load the rest.
@@ -136,11 +159,28 @@ exports.internalBinding = function internalBinding(name) {
     case 'constants':
         // Flat, so it answers to more than signal names; its one reader only
         // asks whether a SIG* name is in it.
-        return { os: { signals: __native.constants } };
+        return {
+            os: { signals: __native.constants },
+            get crypto() {
+                return require('internal/crypto/constants');
+            }
+        };
     case 'http_parser':
         return require('internal/http_parser');
     case 'buffer':
         return { mask };
+    case 'crypto':
+        return require('internal/tls/context');
+    case 'tls_wrap':
+        return require('internal/tls/handle');
+    case 'tcp_wrap':
+        return { TCP: require('internal/tls/handle').Unconnected, constants: {} };
+    case 'pipe_wrap':
+        return { Pipe: require('internal/tls/handle').Unconnected, constants: {} };
+    case 'cares_wrap':
+        return { canonicalizeIP };
+    case 'symbols':
+        return { onpskexchange: Symbol('onpskexchange') };
     default:
         throw new Error(`No such binding: ${name}`);
     }

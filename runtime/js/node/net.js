@@ -254,11 +254,16 @@ function Socket(options) {
         decodeStrings: false,
         readable: opts.readable,
         writable: opts.writable,
+        highWaterMark: opts.highWaterMark,
         readableHighWaterMark: opts.readableHighWaterMark,
         writableHighWaterMark: opts.writableHighWaterMark
     });
 
     this._handle = opts.handle ?? null;
+
+    // The connection itself. The same as _handle, except in a TLSSocket, whose
+    // handle is a layer on top of it and is there first.
+    this._connection = null;
     this._pendingConnect = null;
     this._reading = false;
     this._wantRead = false;
@@ -309,6 +314,10 @@ function Socket(options) {
     }
 
     if (this._handle) {
+        if (opts.pauseOnCreate) {
+            this.pause();
+        }
+
         this._afterConnect(false);
     } else if (opts.fd !== undefined) {
         this._handle = binding.guess(opts.fd) === 'tcp' ? binding.tcp() : binding.pipe();
@@ -380,7 +389,7 @@ inherit(Socket, Duplex, class {
 
         if (options.path) {
             this._adopt(binding.pipe());
-            this._connectHandle(this._handle, options.path, undefined, options, err => {
+            this._connectHandle(this._connection, options.path, undefined, options, err => {
                 this.connecting = false;
 
                 if (err) {
@@ -396,6 +405,11 @@ inherit(Socket, Duplex, class {
             // before the connect itself. options.lookup replaces the resolver,
             // which is how callers pin, cache or fake DNS.
             const host = options.host ?? 'localhost';
+
+            // For a TLSSocket put on top of this later: the name to check the
+            // certificate against.
+            this._host = host;
+
             const family = options.family ?? 0;
             const all = autoSelect && family !== 4 && family !== 6 && !options.localAddress;
 
@@ -453,11 +467,30 @@ inherit(Socket, Duplex, class {
     // Takes ownership of a handle, applying an unref() that arrived before
     // there was anything to unref.
     _adopt(handle) {
-        this._handle = handle;
+        this._connection = handle;
+
+        if (this._handle?.setParent) {
+            this._handle.setParent(handle);
+        } else {
+            this._handle = handle;
+        }
 
         if (!this._refed) {
             handle.unref();
         }
+    }
+
+    // Closes one that led nowhere.
+    _abandon(handle) {
+        this._connection = null;
+
+        if (this._handle === handle) {
+            this._handle = null;
+        } else {
+            this._handle?.setParent(null);
+        }
+
+        handle.close(() => {});
     }
 
     // Connects to the first of these that answers. A name often has an IPv6
@@ -496,7 +529,7 @@ inherit(Socket, Duplex, class {
             const { address } = addresses[index];
             const family = isIP(address);
             const handle = binding.tcp();
-            const current = () => this._handle === handle && this.connecting;
+            const current = () => this._connection === handle && this.connecting;
 
             const giveUp = (event, err) => {
                 clearTimeout(this._attemptTimer);
@@ -505,8 +538,7 @@ inherit(Socket, Duplex, class {
                 // The last one is left for destroy(), which closes it and
                 // reports that it has.
                 if (index < addresses.length - 1) {
-                    this._handle = null;
-                    handle.close(() => {});
+                    this._abandon(handle);
                 }
 
                 this.emit(event, address, port, family, err);
@@ -592,7 +624,7 @@ inherit(Socket, Duplex, class {
         }
     }
 
-    _afterConnect(emit) {
+    _readNames() {
         const local = this._handle.sockname(false);
         const remote = this._handle.sockname(true);
 
@@ -607,6 +639,10 @@ inherit(Socket, Duplex, class {
             this.remotePort = remote.port;
             this.remoteFamily = remote.family;
         }
+    }
+
+    _afterConnect(emit) {
+        this._readNames();
 
         if (this._noDelay) {
             this._handle.setNoDelay(true);
@@ -619,13 +655,6 @@ inherit(Socket, Duplex, class {
         if (emit) {
             this.emit('connect');
             this.emit('ready');
-        }
-
-        // Anything the writable side buffered while connecting can go now, and
-        // a _read() that arrived early can start.
-        if (this._wantRead) {
-            this._wantRead = false;
-            this._startReading();
         }
 
         // Node does this too, and it is not an optimization: a socket nobody
@@ -706,7 +735,13 @@ inherit(Socket, Duplex, class {
         }
 
         if (this.connecting || !this._handle) {
-            this._wantRead = true;
+            if (!this._wantRead) {
+                this._wantRead = true;
+                this.once('connect', () => {
+                    this._wantRead = false;
+                    this._startReading();
+                });
+            }
 
             return;
         }
@@ -814,21 +849,48 @@ inherit(Socket, Duplex, class {
 
         const handle = this._handle;
         const server = this._server;
-        const closed = () => this.emit('close', Boolean(err));
+        let called = false;
 
-        this._handle = null;
+        const closed = () => {
+            if (this._handle === handle) {
+                this._handle = null; // and not one from connecting again since
+            }
+
+            // The handle of a TLSSocket calls back at once when the socket below
+            // it has closed already.
+            if (called) {
+                this.emit('close', Boolean(err));
+            } else {
+                process.nextTick(closed);
+            }
+        };
+
+        const close = () => {
+            if (handle && this._resetting) {
+                handle.closeReset(guard(closed));
+            } else if (handle) {
+                handle.close(guard(closed));
+            } else {
+                process.nextTick(closed);
+            }
+        };
+
+        this._connection = null;
         this._server = null;
-
-        if (handle && this._resetting) {
-            handle.closeReset(guard(closed));
-        } else if (handle) {
-            handle.close(guard(closed));
-        } else {
-            process.nextTick(closed);
-        }
 
         // The callback reports the error, and 'error' comes before 'close'.
         callback(err);
+
+        if (this._closeAfterHandlingError) {
+            // A handshake failed, and a listener for 'tlsClientError' may still
+            // ask the handle who it was with.
+            queueMicrotask(close);
+        } else {
+            this._handle = null;
+            close();
+        }
+
+        called = true;
 
         if (server) {
             server._connections--;
@@ -1003,6 +1065,10 @@ Object.defineProperty(Socket.prototype, 'bytesWritten', {
     get() {
         let bytes = this._bytesDispatched;
 
+        if (bytes === undefined) {
+            return undefined; // Socket.prototype itself
+        }
+
         // A write still in flight is in writableLength's count but has been
         // dispatched, so it is the queue that has to be added up.
         for (const { chunk, encoding } of this._writableState.getBuffer()) {
@@ -1046,7 +1112,7 @@ Object.defineProperty(Socket.prototype, 'readyState', {
 Object.defineProperty(Socket.prototype, 'bufferSize', {
     configurable: true,
     get() {
-        return this.writableLength;
+        return this._handle || this.connecting ? this.writableLength : undefined;
     }
 });
 
@@ -1179,6 +1245,7 @@ inherit(Server, EventEmitter, class {
             return this;
         }
 
+        this._pipeName = options.path;
         this.listening = true;
         process.nextTick(() => this.emit('listening'));
 
@@ -1247,7 +1314,7 @@ inherit(Server, EventEmitter, class {
             return null;
         }
 
-        return this._handle.sockname(false);
+        return this._pipeName ?? this._handle.sockname(false);
     }
 
     getConnections(callback) {

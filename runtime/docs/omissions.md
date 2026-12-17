@@ -60,7 +60,8 @@ And two things that are command-line rather than API:
 - **No REPL.** `node` with no script, on a terminal, prints usage. With a
   script on standard input (`echo '…' | node`, or `node -`) it runs it.
 - **Almost no flags.** `-e`, `-p`, `-v`, `-h`, `-`, `--insecure-http-parser`
-  (and `--no-`) and `--max-http-header-size=`. Node's other flags
+  (and `--no-`), `--max-http-header-size=`, `--tls-min-v1.x`, `--tls-max-v1.x`
+  and `--tls-cipher-list=`. Node's other flags
   (`--no-deprecation`, `--require`, `--inspect` and the rest) are rejected as
   bad options rather than silently ignored; the first two have in-program
   equivalents (`process.noDeprecation`, a `require` at the top).
@@ -155,6 +156,61 @@ goes nowhere), `net.BlockList`, and cluster's shared listening sockets.
 joins repeated `Set-Cookie` values into one, so `res.setHeaders(headers)` sends
 one where Node sends several; `res.setHeader('Set-Cookie', [...])` is right.
 
+## TLS and HTTPS
+
+`node:tls` and `node:https` are Node 26.13.1's own JavaScript over mbedTLS 3.6,
+where Node has OpenSSL. Errors carry OpenSSL's codes (`ERR_SSL_…`,
+`DEPTH_ZERO_SELF_SIGNED_CERT` and so on), because programs compare them.
+
+**The clock has to be right.** A Tessel without a network thinks it is 2016 when
+it starts, and refuses current certificates with `CERT_NOT_YET_VALID` until it
+has asked a time server.
+
+**The first use of TLS soon after booting may wait.** Keys need random numbers,
+and the kernel needs a while after booting to gather enough for them: 75 seconds
+on the board this was measured on. The whole program waits, once. Later than that,
+nothing waits.
+
+Different on purpose:
+
+- **ChaCha20 comes before AES** in the default ciphers, because it is about four
+  times as fast on this processor. `tls.DEFAULT_CIPHERS` says so.
+
+Missing, with an error when asked for:
+
+| | |
+|---|---|
+| TLS 1.0 and 1.1 | mbedTLS 3 has neither. A `maxVersion` or `secureProtocol` that insists on one throws. A `minVersion` below 1.2 is taken as 1.2. |
+| `pfx` | Give `cert` and `key` as PEM. `openssl pkcs12 -in x.pfx -nodes` makes them. |
+| Renegotiation | `socket.renegotiate()` fails with `ERR_TLS_RENEGOTIATION_UNSUPPORTED`. |
+| Ciphers with RSA or finite-field Diffie-Hellman key exchange, or a pre-shared key | Everything left has forward secrecy. Asking only for these throws `ERR_SSL_NO_CIPHER_MATCH`. |
+| Keys encrypted with 3DES | Re-encrypt with AES. |
+
+Missing, and silent about it:
+
+- `'keylog'`, `'OCSPRequest'` and `enableTrace()` never report anything. A client's
+  `'OCSPResponse'` is always `null`.
+- `getEphemeralKeyInfo()` is `{}`, `getSharedSigalgs()` is `[]`, and
+  `getFinished()`, `getPeerFinished()` and `getTLSTicket()` are `undefined`.
+- `dhparam` and `pskCallback` have nothing to act on, and `onread` is ignored, as
+  it is in `net`.
+- `tls.getCACertificates('system')` is empty. Mozilla's list is built in, and
+  `NODE_EXTRA_CA_CERTS` adds to it.
+
+Where certificates are judged differently from OpenSSL:
+
+- **Name constraints are not checked.** An authority limited to some names by a
+  critical extension is not trusted at all. If the extension is not marked
+  critical, the authority is trusted for any name.
+- A server cannot use a certificate that is for clients only. OpenSSL sends it
+  and leaves the client to object. Here the handshake fails for want of a shared
+  cipher.
+- With TLS 1.3, a server that asks for client certificates issues no tickets.
+  mbedTLS's tickets do not hold the certificate, so a client that resumed could
+  not be told from one that had none.
+
+`X509Certificate` comes with `crypto`.
+
 ## A note on build variants
 
 The idea of a **slim build** — one that drops optional weight, with the full
@@ -162,5 +218,5 @@ build pulling in more — has come up twice: once for backing an API with a
 third-party library, and once for excluding SQLite (~900 KB, currently on by
 default). Nothing here needs it yet, and the flash arithmetic says it is not
 urgent: the runtime replaces a Node 4 binary of 8,893,391 bytes with one about
-2.5 MB smaller, so it *frees* space rather than consuming it. Recorded as the
+1.9 MB smaller, so it *frees* space rather than consuming it. Recorded as the
 lever to reach for if that stops being true.

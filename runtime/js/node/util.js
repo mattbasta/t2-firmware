@@ -478,6 +478,12 @@ module.exports = {
     TextDecoder,
     ...legacyTypeChecks,
 
+    // Object.assign, from before there was one. Deprecated since Node 6, and in
+    // the options handling of half the packages that are older.
+    _extend(target, source) {
+        return source === null || typeof source !== 'object' ? target : Object.assign(target, source);
+    },
+
     // Removed from Node in v12-v14; harmless to keep, and old code calls them.
     print: (...args) => process.stdout.write(args.join('')),
     puts: (...args) => process.stdout.write(`${args.join('')}\n`),

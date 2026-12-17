@@ -26,6 +26,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 TESTS = HERE / "node" / "parallel"
@@ -65,7 +66,7 @@ def flags_for(test_path):
         if line.startswith("// Flags:"):
             flags += line[len("// Flags:"):].split()
 
-    flags = [f for f in flags if f.startswith(("--max-http-header-size=", "--insecure-http-parser"))]
+    flags = [f for f in flags if f.startswith(("--max-http-header-size=", "--insecure-http-parser", "--tls-"))]
 
     return flags if "--insecure-http-parser" in flags else ["--no-insecure-http-parser"] + flags
 
@@ -190,7 +191,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("node", help="path to the runtime, or a wrapper command in quotes")
     ap.add_argument("patterns", nargs="*", default=["fs", "net", "child-process", "os", "process", "console", "stdout", "stdio", "signal",
-                                                         "stream", "stream2", "stream3", "event-emitter", "events", "http"],
+                                                         "stream", "stream2", "stream3", "event-emitter", "events", "http",
+                                                         "tls", "https"],
                     help="test-<pattern>-* groups to run "
                          "(default: every group with a module behind it)")
     ap.add_argument("--timeout", type=int, default=60)
@@ -232,6 +234,10 @@ def main():
 
     adopt_orphans()
 
+    # Every test makes a directory of its own somewhere, and few remove it.
+    scratch = tempfile.TemporaryDirectory(prefix="t2-suite.", ignore_cleanup_errors=True)
+    os.environ["T2_NODE_SUITE_TMP"] = scratch.name
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = {pool.submit(run_one, node_cmd, f, args.timeout, args.memory): f for f in files}
 
@@ -240,6 +246,7 @@ def main():
             results[path.name] = future.result()
 
     stragglers = kill_leftovers()
+    scratch.cleanup()
 
     if stragglers:
         print(f"node-suite: killed {stragglers} processes the tests left running")

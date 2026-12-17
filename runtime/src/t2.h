@@ -64,6 +64,9 @@ void t2_register_os(JSContext *ctx, JSValue natives);
 /* llhttp, behind node:http. See runtime/src/http.c. */
 void t2_register_http(JSContext *ctx, JSValue natives);
 
+/* mbedTLS, behind node:tls. See runtime/src/tls.c. */
+void t2_register_tls(JSContext *ctx, JSValue natives);
+
 /* Reports an exception that escaped a callback invoked from inside a libuv
  * callback, where there is nowhere to throw it. */
 void t2_report_exception(JSContext *ctx, const char *where);

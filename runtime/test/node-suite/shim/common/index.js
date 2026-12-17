@@ -343,7 +343,8 @@ module.exports = {
     isMainThread: true,
     isDumbTerminal: process.env.TERM === 'dumb',
 
-    hasCrypto: false,
+    // For node:tls. What needs node:crypto itself fails for want of it.
+    hasCrypto: true,
     hasIPv6: true,
     hasMultiLocalhost: false,
     hasFipsCrypto: false,

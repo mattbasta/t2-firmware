@@ -80,4 +80,35 @@ function normalizeEncoding(encoding) {
     return Buffer.isEncoding(encoding) ? String(encoding).toLowerCase() : undefined;
 }
 
-module.exports = { assignFunctionName, getLazy, kEmptyObject, normalizeEncoding, once, promisify, spliceOne };
+// One of each, whatever their case, in order.
+function filterDuplicateStrings(items, low) {
+    const found = new Map();
+
+    for (const item of items) {
+        const key = item.toLowerCase();
+
+        found.set(key, low ? key : item);
+    }
+
+    return [...found.values()].sort();
+}
+
+// A fresh copy of the same list every time.
+function cachedResult(fn) {
+    let result;
+
+    return () => (result ??= fn()).slice();
+}
+
+module.exports = {
+    assertCrypto() {}, // a build of Node can be without it
+    assignFunctionName,
+    cachedResult,
+    filterDuplicateStrings,
+    getLazy,
+    kEmptyObject,
+    normalizeEncoding,
+    once,
+    promisify,
+    spliceOne
+};

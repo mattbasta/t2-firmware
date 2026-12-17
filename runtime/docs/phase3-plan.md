@@ -120,3 +120,58 @@ What this found, all fixed:
 The last two are not memory bugs. The sanitized build is a debug build, where
 libuv checks its assertions, and slow enough to lose a race the tests had been
 winning.
+
+## 6. `https` and `tls`
+
+| | |
+| --- | --- |
+| `tls.js`, `https.js`, `internal/tls/{common,secure-context,wrap}.js` | Node's own, with the edits noted in each header |
+| `internal/tls/{context,handle}.js` | what Node has in C++: `SecureContext` and `TLSWrap` |
+| `internal/tls/{ciphers,certificate,client_hello,ssl_error}.js` | OpenSSL's cipher strings, certificates as objects, what a client asks for, and OpenSSL's names for what goes wrong |
+| `src/tls.c` | an mbedTLS session: bytes in, bytes out |
+
+The C side never calls JS. A TLS server has to ask the program things half way
+through a handshake: which certificate, which protocol, whether it remembers a
+session. Node's C++ suspends OpenSSL while it waits for the answers. Here
+`client_hello.js` reads the questions before mbedTLS sees a byte, so there is
+nothing to suspend and no callback that could free what is running.
+
+mbedTLS checks certificates and does not act on the result. `wrap.js` decides, as
+it does in Node, so `rejectUnauthorized: false` means the same.
+
+Of Node's 310 `tls` and `https` tests 189 pass and 6 skip themselves. The largest
+group of the rest wants `crypto`, which is next. Many others want something in
+[omissions.md](omissions.md#tls-and-https). A few are differences nobody has
+looked into; `test/node-suite/expected-failures.txt` has them all.
+
+Bugs found on the way, now fixed:
+
+- **A session ticket was good for more than it should have been.** A client let in
+  under one server name, or where no certificate was asked for, could resume that
+  session where one was. mbedTLS leaves this to its caller. Every ticket now
+  carries a code that ties it to the name and to what was demanded.
+- **`addContext(name, …)` undid the server's `minVersion`** for that name.
+- **A certificate in `ca` that is not a root was enough** to be trusted. Node wants
+  a root, unless `allowPartialTrustChain` is set.
+- **A connection stalled** when a TLS 1.3 ticket arrived together with data.
+- **`util._extend` was missing**, which old packages use.
+
+One problem only the board could show. Without glibc, mbedTLS reads `/dev/random`,
+which on the 3.18 kernel blocks for minutes at a time. The host and qemu run newer
+kernels, and every suite passed there. It now reads `/dev/urandom`, after waiting
+once for the kernel to say its random numbers are ready.
+
+Measured on the board, with both ends in one process:
+
+| | |
+| --- | --- |
+| `require('tls')`, then `https` | 76 ms, 64 ms |
+| handshake, TLS 1.3, certificate with an EC key / an RSA key | 316 ms / 724 ms |
+| resumed with the EC key, TLS 1.3 / TLS 1.2 | 177 ms / 49 ms |
+| throughput, ChaCha20 | 2.6 MB/s |
+| throughput, AES-128 / AES-256, TLS 1.3 | 0.6 MB/s |
+| memory for a connection, both ends | 74 KB |
+
+The first request to a site on the internet took between 0.5 and 0.7 seconds. A
+server on the board is better off with an EC key than an RSA one. The binary is
+about 160 KB larger.

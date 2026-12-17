@@ -51,4 +51,14 @@ function urlToHttpOptions(url) {
     return options;
 }
 
-module.exports = { URL: NodeURL, isURL, urlToHttpOptions };
+// '' for what cannot be a host name.
+function domainToASCII(domain) {
+    const url = new URL('ws://x');
+
+    url.hostname = `${domain}`;
+
+    // A name it will not have leaves the old one there.
+    return url.hostname === 'x' && `${domain}`.toLowerCase() !== 'x' ? '' : url.hostname;
+}
+
+module.exports = { URL: NodeURL, domainToASCII, isURL, urlToHttpOptions };

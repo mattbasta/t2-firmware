@@ -20,7 +20,7 @@ command -v "${NODE%% *}" >/dev/null 2>&1 \
 status=0
 
 # corpus/index.js self-skips when runtime/test/corpus/fetch.sh has not been run.
-for suite in buffer.js process.js timers.js core-modules.js stream.js fs.js net.js http.js child_process.js os.js native.js loader/index.js corpus/index.js; do
+for suite in buffer.js process.js timers.js core-modules.js stream.js fs.js net.js http.js tls.js https.js child_process.js os.js native.js loader/index.js corpus/index.js; do
     if ! $NODE "$TEST/$suite" one two; then
         status=1
     fi

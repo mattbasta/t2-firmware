@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
-const tmpPath = path.join('/tmp', `t2-node-suite.${process.pid}`);
+const tmpPath = path.join(process.env.T2_NODE_SUITE_TMP || '/tmp', `t2-node-suite.${process.pid}`);
 
 function refresh() {
     fs.rmSync(tmpPath, { recursive: true, force: true });

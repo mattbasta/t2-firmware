@@ -73,7 +73,7 @@ tar xzf "$tgz" -C "$DEST" --strip-components=2 \
 # difference stays visible.
 echo "node-suite: overlaying the common shim" >&2
 
-for f in index.js tmpdir.js; do
+for f in index.js tmpdir.js crypto.js; do
     if [ -f "$DEST/common/$f" ]; then
         mv "$DEST/common/$f" "$DEST/common/$f.node-original"
     fi

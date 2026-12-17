@@ -61,10 +61,9 @@ eq(typeof require('node:path').join, 'function', 'core: node: prefix');
 eq(require('buffer').Buffer === Buffer, true, 'core: buffer');
 
 // A core module that is named but not yet built must say so, distinguishably
-// from one that does not exist. Track this to whatever is still pending: fs
-// moved out of this slot in Phase 2, and net will move out of it too.
+// from one that does not exist. Track this to whatever is still pending.
 try {
-    require('tls');
+    require('zlib');
     fail++;
     console.log('FAIL unimplemented core module did not throw');
 } catch (err) {
@@ -73,6 +72,8 @@ try {
 
 eq(typeof require('fs').readFileSync, 'function', 'core: fs');
 eq(typeof require('net').createConnection, 'function', 'core: net');
+eq(typeof require('tls').connect, 'function', 'core: tls');
+eq(typeof require('https').request, 'function', 'core: https');
 eq(typeof require('child_process').spawn, 'function', 'core: child_process');
 eq(typeof require('os').hostname, 'function', 'core: os');
 eq(typeof require('dns').lookup, 'function', 'core: dns');

@@ -13,6 +13,8 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const tls = require('tls');
+const { Duplex } = require('stream');
 
 let failures = 0;
 
@@ -214,6 +216,181 @@ function parsingInsideAParse() {
     parser.close();
 }
 
+// A TLS connection over nothing but memory, with `meddle` in the middle: given
+// each chunk and how many came before it, and returning what to pass on.
+function tlsOver(meddle, options = {}) {
+    const ends = [];
+    const passed = [0, 0];
+
+    for (const i of [0, 1]) {
+        ends.push(new Duplex({
+            read() {},
+            write(chunk, encoding, callback) {
+                const changed = meddle(Buffer.from(chunk), i, passed[i]++);
+
+                setImmediate(() => {
+                    if (changed && !ends[1 - i].destroyed && !ends[1 - i].readableEnded) {
+                        ends[1 - i].push(changed);
+                    }
+
+                    callback();
+                });
+            },
+            final(callback) {
+                ends[1 - i].push(null);
+                callback();
+            }
+        }));
+    }
+
+    const server = new tls.TLSSocket(ends[0], { isServer: true, secureContext: tlsContext, ...options });
+    const client = tls.connect({ socket: ends[1], servername: 'localhost', ca: pem('root'), ...options });
+
+    return { server, client };
+}
+
+const pem = name => fs.readFileSync(path.join(__dirname, 'keys', `${name}.pem`));
+const tlsContext = tls.createSecureContext({ cert: pem('server'), key: pem('server-key') });
+
+async function aTlsConnectionUnderAttack() {
+    // Not Math.random(), so that a failure is the same one the next time.
+    let seed = 1;
+    const random = n => {
+        seed = Math.imul(seed, 1103515245) + 12345 >>> 0;
+
+        return (seed >>> 8) % n;
+    };
+
+    let whole = 0;
+
+    for (let round = 0; round < 240; round++) {
+        const victim = round & 1;
+        const at = round >> 1 & 3;
+        const how = random(5);
+        const { server, client } = tlsOver((chunk, end, count) => {
+            if (end !== victim || count !== at || round % 40 === 0) {
+                return chunk;
+            }
+
+            const where = random(chunk.length);
+
+            switch (how) {
+            case 0:
+                chunk[where] ^= 1 << random(8);
+
+                return chunk;
+            case 1:
+                return chunk.subarray(0, where);
+            case 2:
+                return Buffer.concat([chunk, chunk]);
+            case 3:
+                chunk.fill(random(256), where, where + 8);
+
+                return chunk;
+            default: // a length that is not so
+                chunk.writeUInt16BE(0xffff, random(chunk.length - 1));
+
+                return chunk;
+            }
+        }, { minVersion: round & 8 ? 'TLSv1.3' : 'TLSv1.2', maxVersion: round & 8 ? 'TLSv1.3' : 'TLSv1.2' });
+
+        server.on('error', () => {});
+        client.on('error', () => {});
+        server.on('data', () => {});
+
+        let text = '';
+
+        client.on('data', chunk => { text += chunk; });
+        server.end('unharmed');
+        client.end('x');
+
+        await Promise.race([
+            Promise.all([server, client].map(each => new Promise(resolve => each.once('close', resolve)))),
+            turn(round % 40 ? 30 : 5000) // what was cut short may just wait for the rest
+        ]);
+        server.destroy();
+        client.destroy();
+        eq(text === '' || text === 'unharmed', true, `TLS, round ${round}: all of it or none (${text})`);
+        whole += text === 'unharmed';
+    }
+
+    eq(whole >= 6, true, 'TLS: connections that were left alone work');
+}
+
+async function aTlsHandleUsedBadly() {
+    const { server, client } = tlsOver(chunk => chunk);
+    const errors = [];
+
+    server.on('error', err => errors.push(err));
+    client.on('error', err => errors.push(err));
+    server.write('x');
+    await new Promise(resolve => client.once('secureConnect', resolve));
+    await new Promise(resolve => client.once('data', resolve));
+
+    const { context } = tlsContext;
+    const junk = [undefined, null, -1, 2 ** 40, 'text', {}, [], Buffer.alloc(0), Buffer.alloc(100000, 1), () => {}];
+
+    // In use, so its certificates must not be replaced beneath it.
+    for (const bad of junk) {
+        for (const method of ['setCert', 'setKey', 'addCACert', 'addCRL', 'setTicketKeys', 'setSessionTimeout']) {
+            thrown(() => context[method](bad, bad));
+        }
+    }
+
+    thrown(() => context.setCert(pem('client')));
+
+    for (const each of [client, server]) {
+        const handle = each._handle;
+
+        for (const method of ['exportKeyingMaterial', 'setSession', 'loadSession', 'setMaxSendFragment',
+            'setALPNProtocols', 'setServername', 'getPeerCertificate', 'receive']) {
+            for (const bad of junk) {
+                thrown(() => handle[method](bad, bad, bad));
+            }
+        }
+
+        each.destroy();
+
+        for (const method of ['getSession', 'getCipher', 'getProtocol', 'getPeerCertificate', 'isSessionReused',
+            'verifyError', 'certCbDone', 'clientHelloDone', 'start', 'destroySSL', 'shutdown', 'stopRead']) {
+            thrown(() => handle[method](() => {}));
+        }
+    }
+
+    // A saved session with something wrong in it.
+    const good = tlsOver(chunk => chunk);
+    let session;
+
+    good.server.on('error', () => {});
+    good.client.on('error', () => {});
+    good.client.on('session', each => { session = each; });
+    good.server.write('x');
+    await new Promise(resolve => good.client.once('data', resolve));
+    good.client.destroy();
+    good.server.destroy();
+    eq(Buffer.isBuffer(session), true, 'TLS: there is a session to spoil');
+
+    for (let i = 0; i < session.length; i += 1 + (i >> 4)) {
+        const spoilt = Buffer.from(session);
+
+        spoilt[i] ^= 0x41;
+
+        for (const each of [spoilt, session.subarray(0, i)]) {
+            let sockets;
+
+            if (thrown(() => { sockets = tlsOver(chunk => chunk, { session: each }); }) === 'nothing') {
+                sockets.client.on('error', () => {});
+                sockets.server.on('error', () => {});
+                await turn();
+                sockets.client.destroy();
+                sockets.server.destroy();
+            }
+        }
+    }
+
+    await turn(20);
+}
+
 async function methodsInAnyOrder() {
     const seed = Number(process.env.T2_SEED) || Date.now() % 1e9;
     let state = seed;
@@ -337,25 +514,25 @@ async function methodsInAnyOrder() {
 }
 
 async function main() {
-    // Forgetting a callback looks like waiting for ever.
-    let stage = '';
-    const watchdog = setTimeout(() => {
-        console.log(`FAIL still waiting in ${stage}`);
-        process.exit(1);
-    }, 120000);
-
     for (const test of [
         replacingTheCallbackThatIsRunning,
         aHandleAfterItClosed,
         detachingABufferInUse,
         parsingInsideAParse,
+        aTlsConnectionUnderAttack,
+        aTlsHandleUsedBadly,
         methodsInAnyOrder
     ]) {
-        stage = test.name;
-        await test();
-    }
+        // Forgetting a callback looks like waiting for ever. The longest of these
+        // takes a minute and a half on a Tessel.
+        const watchdog = setTimeout(() => {
+            console.log(`FAIL still waiting in ${test.name}`);
+            process.exit(1);
+        }, 300000);
 
-    clearTimeout(watchdog);
+        await test();
+        clearTimeout(watchdog);
+    }
 
     console.log(failures === 0 ? 'NATIVE: all pass' : `NATIVE: ${failures} FAILURES`);
     process.exitCode = failures === 0 ? 0 : 1;
