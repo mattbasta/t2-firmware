@@ -17,7 +17,7 @@ const CMD = {
 };
 const SR = { WIP: 0x01, PROTECT: 0x1C, E_ERR: 0x20, P_ERR: 0x40 };
 
-const REQ_PWR = 0x10, REQ_PWR_RST = 0x00, REQ_RESET = 0xBD;
+const REQ_RESET = 0xBD;
 const VENDOR_OUT = 0x40;
 
 const promised = (object, method, ...args) => new Promise((resolve, reject) =>
@@ -46,24 +46,29 @@ class FlashLink {
   }
 
   // Leaves flash mode. The firmware keeps the processor in reset until told
-  // otherwise, which is what a half-written flash wants.
+  // otherwise, which is what a half-written flash wants. Says whether the board
+  // was started.
   async close({ boot }) {
     await promised(this.intf, 'setAltSetting', 0);
     await promised(this.intf, 'release', true);
-    if (boot) await this.boot();
+    const started = boot ? await this.boot() : false;
     this.device.close();
+    return started;
   }
 
+  // The coprocessor resets itself, and power-cycles the processor as it starts.
+  // Firmware older than September 2016 cannot: false, and the processor is still
+  // in reset. Releasing the reset line instead is possible and not enough. It was
+  // tried on a real board, which did not come back until its power was cycled.
   async boot() {
     try {
       await promised(this.device, 'controlTransfer', VENDOR_OUT, REQ_RESET, 0, 0, Buffer.alloc(0));
     } catch (err) {
-      // The coprocessor resets itself, so it may vanish before answering.
-      if (/NO_DEVICE|IO|DISCONNECT/.test(err.message)) return;
-      if (!/STALL/.test(err.message)) throw err;
-      // Firmware older than September 2016 has no REQ_RESET; release the line.
-      await promised(this.device, 'controlTransfer', VENDOR_OUT, REQ_PWR, 1, REQ_PWR_RST, Buffer.alloc(0));
+      if (/STALL/.test(err.message)) return false;
+      // It may be gone before it has answered.
+      if (!/NO_DEVICE|IO|DISCONNECT/.test(err.message)) throw err;
     }
+    return true;
   }
 
   async transaction(bytes, readLength = 0, writeEnable = false) {

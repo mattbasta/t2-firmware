@@ -46,13 +46,23 @@ const tests = {
     assert.strictEqual(board.held, false);
     assert.deepStrictEqual(board.chip.log, []);
   },
-  async 'boots on firmware with and without the reset request'() {
+  async 'boots, or stays in reset and says so on firmware without the reset request'() {
     for (const hasReset of [true, false]) {
       const board = new Board(Buffer.from(image), { hasReset });
-      await run(board, 'boot');
-      assert.strictEqual(board.held, false);
+      const { text } = await run(board, 'boot');
+      assert.strictEqual(board.held, !hasReset);
+      assert.strictEqual(/NOT booted: unplug/.test(text), !hasReset);
       assert.strictEqual(board.isOpen, false);
     }
+  },
+  async 'restores on firmware without the reset request, and then asks to be replugged'() {
+    const board = new Board(damaged(0x1360000), { hasReset: false });
+    const { code, text } = await doRestore(board);
+    assert.strictEqual(code, 0);
+    assert(board.chip.memory.equals(image));
+    assert.match(text, /restored; every sector/);
+    assert.match(text, /NOT booted: unplug/);
+    assert.doesNotMatch(text, /incomplete/);
   },
   async 'read copies the whole flash and will not overwrite a file'() {
     const board = new Board(Buffer.from(image));

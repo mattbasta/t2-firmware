@@ -42,7 +42,13 @@ The SAMD21 can hold the main processor in reset and drive the SPI flash itself
 the way back from a bad firmware flash. It does depend on the SAMD21's own
 firmware, so leave that alone.
 
-Every command takes Linux down hard, as if the power were pulled.
+Every command takes Linux down hard, as if the power were pulled. Whether the
+board starts again by itself depends on the SAMD21's firmware. Before September
+2016 it has no request for that, and the command ends by asking for the board to
+be unplugged and plugged in again. `probe.js` shows the version; the board this
+was tried on has `0.0.1-183-g723bdf9`, which is too old. Give Linux a minute to
+boot before probing it. `REQ_OPENWRT_BOOT_STATUS` does not help: it stays 1 from
+the boot before.
 
 ```bash
 runtime/scripts/usb/t2flash.js id
@@ -60,11 +66,16 @@ runtime/scripts/usb/t2flash.js restore flash-full.bin --save before.bin --yes
 will not change U-Boot or the MAC addresses without `--boot`. If it is
 interrupted the board stays in reset; run it again and it carries on.
 
-**Not yet tried on hardware.** It is tested against a simulator of the firmware
-and the S25FL256S (datasheet 001-98283). Before relying on it, on a real board:
+**Tried on a real board on 2026-12-17.** `id`, `read`, `restore` and `compare`
+worked, and Linux booted from what `restore` had written. Reading all 32 MB takes
+about a minute. The restore was a small one, two sectors of the overlay. Erasing
+and writing is the same for any other sector, but U-Boot (`--boot`) and a blank or
+badly damaged chip have only been tried in the simulator.
+
+To check a board before relying on this, in this order:
 
 1. `probe.js pipe`
 2. `t2flash.js id`, and check that the board boots again afterwards
 3. `t2flash.js compare` against a backup. Only sectors in the overlay
-   (from 0x1360000) should differ, because Linux has been writing there.
-4. One `restore`. Until a write has worked, recovery is unproven.
+   (from 0x1360000) should differ, because Linux writes there at every boot.
+4. One `restore`.

@@ -4,7 +4,8 @@ const fs = require('fs');
 const { FlashLink, Flash, restore, checkImage, differingSectors } = require('./flash');
 
 const USAGE = `usage: t2flash.js <command>
-Every command takes Linux on the board down hard, and boots it again at the end.
+Every command takes Linux on the board down hard, and boots it again at the end
+or says that it needs to be unplugged and plugged in to boot.
 
   id                      identify the flash chip and read one sector
   read <file>             copy the whole flash to a new file
@@ -77,7 +78,8 @@ async function main(argv, device, print = console.log) {
     return 0;
   } finally {
     // Never boot a half-written flash: the board waits in reset for a retry.
-    await link.close({ boot: !writing }).catch(err => print(`closing: ${err.message}`));
+    const started = await link.close({ boot: !writing }).catch(err => print(`closing: ${err.message}`));
+    if (!writing && !started) print('NOT booted: unplug the board, wait ten seconds and plug it in again.');
     if (writing) print('NOT booted: the flash is incomplete. Run restore again; it resumes where it stopped.');
   }
 }

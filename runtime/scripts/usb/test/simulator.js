@@ -78,7 +78,7 @@ class Chip {
 }
 
 class Board {
-  constructor(memory, { hasReset = false } = {}) {
+  constructor(memory, { hasReset = true } = {}) {
     this.chip = new Chip(memory);
     this.hasReset = hasReset;
     this.alt = 0;
@@ -131,7 +131,6 @@ class Board {
   controlTransfer(type, request, value, index, _data, done) {
     if (type !== 0x40) return done(error('TRANSFER_STALL'));
     if (request === 0xBD && this.hasReset) { this.held = false; return done(error('TRANSFER_NO_DEVICE')); }
-    if (request === 0x10 && index === 0) { this.held = !value; return done(); }
     return done(error('TRANSFER_STALL'));
   }
 }
