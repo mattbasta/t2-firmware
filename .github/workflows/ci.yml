@@ -140,7 +140,7 @@ jobs:
           fi
       - name: Install qemu-user-static (registers the mipsel binfmt_misc handler)
         if: steps.guard.outputs.ready == 'true'
-        run: sudo apt-get install -y --no-install-recommends qemu-user-static
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user-static
       - name: Verify binfmt_misc routing
         if: steps.guard.outputs.ready == 'true'
         run: |
