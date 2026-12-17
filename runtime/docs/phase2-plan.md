@@ -24,8 +24,8 @@ being the thing the board actually runs.
 Every module the phase names is in — `fs`, `net`, `child_process`, `os`, `tty`,
 `dns.lookup` — along with `constants`, real timers, `console`, and the argument
 validation and lifecycle fixes that running Node's own test suite forced (§6b).
-The gate passed on the board on 2026-12-15, at `fb7aa88`. Proving recovery over USB
-on the hardware is still open. Sizes below are as of then.
+The gate passed on the board on 2026-12-15, at `fb7aa88`. Recovery over USB
+was proven on the hardware two days later. Sizes below are as of the gate.
 
 | | Eager | Lazy |
 |---|---|---|
@@ -500,9 +500,11 @@ Still open:
   break on a current Node and can hang after a command finishes; that is fixed
   and tested. The `LIBUSB_TRANSFER_ERROR` seen in September is a different
   symptom, seen while the USB bridge was wedged, and needs the board on USB.
-- **Nothing flashes the board until USB recovery has been proven on it.** The
-  flash altsetting is the way back from a bad image, and
-  `scripts/usb/t2flash.js` has only met a simulator.
+- **USB recovery: proven on the board, 2026-12-17.** The flash altsetting is the
+  way back from a bad image. `scripts/usb/t2flash.js` restored two overlay sectors
+  from the backup, the whole flash then matched it, and Linux booted. Rewriting
+  U-Boot or most of the chip has only been tried in a simulator. Flashing a new
+  firmware image is still a separate decision.
 - **"nodeunit suite green on device": done, 2026-12-15.** 231 of 231 tests,
   1,052 assertions, from `/usr/bin/node` on the board; stock Node 4.2.1 on the
   same board passes the same ones. 18.2 s against 42.2 s, run one file at a time.
