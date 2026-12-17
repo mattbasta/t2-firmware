@@ -24,7 +24,8 @@ being the thing the board actually runs.
 Every module the phase names is in — `fs`, `net`, `child_process`, `os`, `tty`,
 `dns.lookup` — along with `constants`, real timers, `console`, and the argument
 validation and lifecycle fixes that running Node's own test suite forced (§6b).
-What remains is the gate.
+The gate passed on the board on 2026-12-09, at `fb7aa88`. Proving recovery over USB
+on the hardware is still open. Sizes below are as of then.
 
 | | Eager | Lazy |
 |---|---|---|

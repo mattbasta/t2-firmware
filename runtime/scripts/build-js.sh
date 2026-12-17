@@ -119,58 +119,37 @@ mkdir -p "$RUNTIME/src/bundles"
 # something requires it (runtime/docs/phase1-plan.md §3).
 #
 # These are CommonJS files with no static imports, so esbuild is not involved.
+#
+# The module's name is its path under js/node/, as in Node's lib/: stream.js is
+# `stream`, internal/streams/readable.js is `internal/streams/readable`. Names
+# beginning `internal/` resolve only from other core modules (js/module.js).
 
 CORE_C="$RUNTIME/src/bundles/core_modules.c"
+table=""
 names=""
 
 : > "$STAGE/blobs.c"
 
-for entry in "$RUNTIME"/js/node/*; do
-    if [ -d "$entry" ]; then
-        # A multi-file module (stream). Bundle its internal requires into one
-        # file; --platform=node keeps the builtins external, so require('buffer')
-        # and friends still resolve through our loader to our core modules.
-        name=$(basename "$entry")
+for source in $(cd "$RUNTIME/js/node" && find . -name '*.js' | sed 's|^\./||' | LC_ALL=C sort); do
+    name=${source%.js}
 
-        [ -f "$entry/index.js" ] || continue
-
-        "$ESBUILD" "$entry/index.js" \
-            --bundle \
-            --format=cjs \
-            --platform=node \
-            --target=es2022 \
-            --outfile="$STAGE/module-$name.js" >/dev/null
-
-        source="$STAGE/module-$name.js"
-    else
-        case "$entry" in
-            *.js) ;;
-            *) continue ;;
-        esac
-
-        name=$(basename "$entry" .js)
-        source="$entry"
-    fi
-
-    case $name in
-        *[!a-z0-9_]*)
-            echo "build-js: '$name' is not a C identifier; core module names must be [a-z0-9_]" >&2
-            exit 1
-            ;;
-    esac
+    # tjsc names the C symbol after its input file, so that has to be a C
+    # identifier even when the module's name is not.
+    symbol=$(printf '%s' "$name" | tr -c 'a-zA-Z0-9_' '_')
 
     # The wrapper opens on line 1 with no newline before the source, exactly as
     # Node does it, so reported line numbers match the file.
     #
-    # __native is the sixth argument core modules get and user modules do not:
-    # fs and the rest of Phase 2 are JS shells over runtime/src primitives, and
-    # globalThis.__t2native is gone before user code runs. See the call site in
-    # runtime/js/module.js.
+    # The last three arguments are what core modules get and user modules do not.
+    # __native is the primitives in runtime/src — globalThis.__t2native is gone
+    # before user code runs. primordials and internalBinding are what Node hands
+    # its own lib/, and passing them is what lets a harvested file run unedited
+    # (scripts/harvest-node.py). See the call site in runtime/js/module.js.
     {
-        printf '(function (exports, require, module, __filename, __dirname, __native) {'
-        cat "$source"
+        printf '(function (exports, require, module, __filename, __dirname, __native, primordials, internalBinding) {'
+        cat "$RUNTIME/js/node/$source"
         printf '\n})'
-    } > "$STAGE/$name.js"
+    } > "$STAGE/$symbol.js"
 
     # -S forces script mode (fork patch 0003). Autodetect cannot get here:
     # JS_DetectModule answers "module" for anything that parses as one, and a
@@ -178,10 +157,12 @@ for entry in "$RUNTIME"/js/node/*; do
     #
     # -n is the name stack traces carry: `at readFileSync (node:fs:595:45)`,
     # as Node prints it, rather than `<unnamed>`.
-    "$BUILD/tjsc" -S -s -n "node:$name" -o "$STAGE/$name.c" -p t2__core_ "$STAGE/$name.js"
+    "$BUILD/tjsc" -S -s -n "node:$name" -o "$STAGE/$symbol.c" -p t2__core_ "$STAGE/$symbol.js"
 
-    grep -v -e '^#include' -e 'File generated automatically' "$STAGE/$name.c" >> "$STAGE/blobs.c"
-    names="$names $name"
+    grep -v -e '^#include' -e 'File generated automatically' "$STAGE/$symbol.c" >> "$STAGE/blobs.c"
+    table="$table $name:$symbol"
+
+    case $name in internal/*) ;; *) names="$names $name" ;; esac
 done
 
 {
@@ -191,8 +172,8 @@ done
     cat "$STAGE/blobs.c"
     echo 'const t2_builtin_t t2_core_modules[] = {'
 
-    for name in $names; do
-        printf '    { "%s", t2__core_%s, sizeof(t2__core_%s) },\n' "$name" "$name" "$name"
+    for entry in $table; do
+        printf '    { "%s", t2__core_%s, sizeof(t2__core_%s) },\n' "${entry%%:*}" "${entry#*:}" "${entry#*:}"
     done
 
     echo '    { NULL, NULL, 0 }'

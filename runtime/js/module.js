@@ -46,8 +46,14 @@ export function definePending(name, message) {
 const LAZY = new Set();
 const LAZY_MODULES = new Map();
 
+// Names beginning `internal/` are for other core modules, as in Node: they share
+// the table and the cache but do not exist as far as a user's require() is
+// concerned. Node's own lib/ files are written against them, which is what lets
+// runtime/js/node/ carry those files unedited.
+const INTERNAL = new Set();
+
 export function defineLazyCore(name) {
-    LAZY.add(name);
+    (name.startsWith('internal/') ? INTERNAL : LAZY).add(name);
 }
 
 export function defineCoreAlias(name, target) {
@@ -60,6 +66,19 @@ export function coreModuleNames() {
 
 function isCore(name) {
     return CORE.has(name) || LAZY.has(name) || CORE_ALIASES.has(name);
+}
+
+// The modules primordials and internalBinding themselves come from, which
+// cannot be given either.
+const KIT = 'internal/bootstrap/';
+
+// What `require` is inside a core module: core names only, internal ones
+// included. There is no filesystem to fall back to, so a miss is a bug in this
+// repository rather than in somebody's program.
+function coreRequire(request) {
+    const name = request.startsWith('node:') ? request.slice(5) : request;
+
+    return INTERNAL.has(name) || isCore(name) ? loadCore(name) : Module._load(name, null);
 }
 
 function loadCore(name) {
@@ -97,14 +116,19 @@ function loadCore(name) {
     // terminates the same way one between files on disk does.
     LAZY_MODULES.set(name, module);
 
-    // Core modules get one extra wrapper argument that user modules do not:
-    // __native. node:fs and everything after it in Phase 2 is a thin JS shell
+    // Core modules get extra wrapper arguments that user modules do not. First,
+    // __native: node:fs and everything after it in Phase 2 is a thin JS shell
     // over the primitives in runtime/src, and the bootstrap deletes
     // globalThis.__t2native before any user code runs — so this is the only
-    // channel, and it reaches nothing that did not ship inside the binary. The
-    // matching signature is in runtime/scripts/build-js.sh; WRAPPER_HEAD below,
-    // which is what files on disk get, deliberately stays at five.
-    wrapper.call(module.exports, module.exports, makeRequire(module), module, name, '', native);
+    // channel, and it reaches nothing that did not ship inside the binary. Then
+    // primordials and internalBinding, which Node hands its lib/ files and which
+    // the harvested ones therefore expect. The matching signature is in
+    // runtime/scripts/build-js.sh; WRAPPER_HEAD below, which is what files on
+    // disk get, deliberately stays at five.
+    const kit = name.startsWith(KIT) ? undefined : loadCore(`${KIT}kit`);
+
+    wrapper.call(module.exports, module.exports, coreRequire, module, name, '', native,
+        kit?.primordials, kit?.internalBinding);
     module.loaded = true;
 
     return module.exports;

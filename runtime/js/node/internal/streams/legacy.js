@@ -1,23 +1,19 @@
-// Provenance: Node.js v18.20.4 (lib/internal/streams/legacy.js)
-//   https://github.com/nodejs/node @ v18.20.4
+// Provenance: Node.js v26.13.1 (lib/internal/streams/legacy.js)
+//   https://github.com/nodejs/node @ v26.13.1
 //   License: MIT (Joyent, Inc. and other Node contributors).
-//   Harvested 2026-09-08.
-//   Local modifications: de-primordialized (ArrayIsArray -> Array.isArray,
-//   ObjectSetPrototypeOf -> Object.setPrototypeOf), and the module exports the
-//   Stream constructor directly, since that is the shape readable-stream's
-//   internal require expects.
-//
-// This replaces readable-stream's own internal/streams/stream.js. Its Node
-// variant is `module.exports = require('stream')`, which would make this module
-// require itself; its browser variant is bare EventEmitter, which would leave
-// `readable instanceof stream.Stream` false. Node's real base class is neither.
+//   Harvested 2026-12-16.
+//   Local modifications: none.
 //
 // After harvest this is first-party code (runtime/DEPENDENCIES.md, tier 2).
 
 'use strict';
 
-const ArrayIsArray = Array.isArray;
-const ObjectSetPrototypeOf = Object.setPrototypeOf;
+const {
+  ArrayIsArray,
+  ObjectSetPrototypeOf,
+  ReflectOwnKeys,
+} = primordials;
+
 const EE = require('events');
 
 function Stream(opts) {
@@ -71,7 +67,8 @@ Stream.prototype.pipe = function(dest, options) {
   // Don't leave dangling pipes when there are errors.
   function onerror(er) {
     cleanup();
-    if (EE.listenerCount(this, 'error') === 0) {
+    // If we removed the last error handler, trigger an unhandled error event.
+    if (this.listenerCount?.('error') === 0) {
       this.emit('error', er);
     }
   }
@@ -106,6 +103,16 @@ Stream.prototype.pipe = function(dest, options) {
   return dest;
 };
 
+Stream.prototype.eventNames = function eventNames() {
+  const names = [];
+  for (const key of ReflectOwnKeys(this._events)) {
+    if (typeof this._events[key] === 'function' || (ArrayIsArray(this._events[key]) && this._events[key].length > 0)) {
+      names.push(key);
+    }
+  }
+  return names;
+};
+
 function prependListener(emitter, event, fn) {
   // Sadly this is not cacheable as some libraries bundle their own
   // event emitter implementation with them.
@@ -124,8 +131,4 @@ function prependListener(emitter, event, fn) {
     emitter._events[event] = [fn, emitter._events[event]];
 }
 
-
-// readable-stream's internals require the constructor itself.
-module.exports = Stream;
-module.exports.Stream = Stream;
-module.exports.prependListener = prependListener;
+module.exports = { Stream, prependListener };

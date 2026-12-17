@@ -1,0 +1,122 @@
+// primordials and internalBinding — what Node hands every file in its lib/.
+//
+// Node captures its primordials so that user code which patches
+// Array.prototype cannot break the runtime's insides. These are that only
+// incidentally: they are captured before user code runs, but the reason they
+// exist is that Node's source is written against the names, and a harvested
+// file that runs unedited is one that can be compared with upstream
+// (scripts/harvest-node.py). So this is the list the harvested files use, not
+// Node's whole set; a missing one shows up as an undefined at module load.
+
+'use strict';
+
+const { call, bind } = Function.prototype;
+const uncurry = fn => call.bind(fn);
+const AsyncIteratorPrototype = Object.getPrototypeOf(
+    Object.getPrototypeOf(async function* () { /* only for its prototype */ }).prototype);
+
+exports.primordials = {
+    __proto__: null,
+
+    AggregateError,
+    Array,
+    Boolean,
+    Date,
+    Error,
+    Number,
+    Promise,
+    RangeError,
+    String,
+    Symbol,
+    TypeError,
+    Uint8Array,
+    decodeURIComponent,
+
+    ArrayBufferIsView: ArrayBuffer.isView,
+    ArrayIsArray: Array.isArray,
+    ArrayPrototypeFill: uncurry(Array.prototype.fill),
+    ArrayPrototypeIncludes: uncurry(Array.prototype.includes),
+    ArrayPrototypeIndexOf: uncurry(Array.prototype.indexOf),
+    ArrayPrototypeJoin: uncurry(Array.prototype.join),
+    ArrayPrototypeMap: uncurry(Array.prototype.map),
+    ArrayPrototypePop: uncurry(Array.prototype.pop),
+    ArrayPrototypePush: uncurry(Array.prototype.push),
+    ArrayPrototypeSlice: uncurry(Array.prototype.slice),
+    ArrayPrototypeSplice: uncurry(Array.prototype.splice),
+    ArrayPrototypeUnshift: uncurry(Array.prototype.unshift),
+    AsyncIteratorPrototype,
+    ErrorCaptureStackTrace: Error.captureStackTrace,
+    FunctionPrototypeBind: uncurry(bind),
+    FunctionPrototypeCall: uncurry(call),
+    FunctionPrototypeSymbolHasInstance: uncurry(Function.prototype[Symbol.hasInstance]),
+    JSONStringify: JSON.stringify,
+    MathAbs: Math.abs,
+    MathFloor: Math.floor,
+    MathMin: Math.min,
+    NumberIsFinite: Number.isFinite,
+    NumberIsInteger: Number.isInteger,
+    NumberIsNaN: Number.isNaN,
+    NumberMAX_SAFE_INTEGER: Number.MAX_SAFE_INTEGER,
+    NumberMIN_SAFE_INTEGER: Number.MIN_SAFE_INTEGER,
+    NumberParseInt: Number.parseInt,
+    ObjectAssign: Object.assign,
+    ObjectDefineProperties: Object.defineProperties,
+    ObjectDefineProperty: Object.defineProperty,
+    ObjectFreeze: Object.freeze,
+    ObjectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
+    ObjectGetPrototypeOf: Object.getPrototypeOf,
+    ObjectHasOwn: Object.hasOwn,
+    ObjectKeys: Object.keys,
+    ObjectPrototypeHasOwnProperty: uncurry(Object.prototype.hasOwnProperty),
+    ObjectSetPrototypeOf: Object.setPrototypeOf,
+    ObjectValues: Object.values,
+    PromisePrototypeThen: uncurry(Promise.prototype.then),
+    PromiseReject: Promise.reject.bind(Promise),
+    PromiseResolve: Promise.resolve.bind(Promise),
+    PromiseWithResolvers: Promise.withResolvers.bind(Promise),
+    ReflectApply: Reflect.apply,
+    ReflectOwnKeys: Reflect.ownKeys,
+    RegExpPrototypeExec: uncurry(RegExp.prototype.exec),
+    StringPrototypeEndsWith: uncurry(String.prototype.endsWith),
+    StringPrototypeIncludes: uncurry(String.prototype.includes),
+    StringPrototypeIndexOf: uncurry(String.prototype.indexOf),
+    StringPrototypeSlice: uncurry(String.prototype.slice),
+    StringPrototypeSplit: uncurry(String.prototype.split),
+    StringPrototypeToLowerCase: uncurry(String.prototype.toLowerCase),
+    StringPrototypeToUpperCase: uncurry(String.prototype.toUpperCase),
+    StringPrototypeTrim: uncurry(String.prototype.trim),
+    SymbolAsyncDispose: Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose'),
+    SymbolAsyncIterator: Symbol.asyncIterator,
+    SymbolDispose: Symbol.dispose ?? Symbol.for('Symbol.dispose'),
+    SymbolFor: Symbol.for,
+    SymbolHasInstance: Symbol.hasInstance,
+    SymbolIterator: Symbol.iterator,
+    SymbolSpecies: Symbol.species,
+    TypedArrayPrototypeGetSymbolToStringTag: uncurry(Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get),
+    TypedArrayPrototypeSet: uncurry(Uint8Array.prototype.set),
+
+    // Node's Safe* are subclasses with frozen prototypes, for the same
+    // monkey-patching reason. Plain ones behave identically.
+    SafeArrayIterator: class SafeArrayIterator {
+        constructor(array) {
+            return array[Symbol.iterator]();
+        }
+    },
+    SafeMap: Map,
+    SafeSet: Set
+};
+
+// Node's C++ bindings, by the names its lib/ asks for. Only the ones a
+// harvested file reaches for exist, and each is a module of its own so that
+// asking for one does not load the rest.
+exports.internalBinding = function internalBinding(name) {
+    switch (name) {
+    case 'constants':
+        // Flat, so it answers to more than signal names; its one reader only
+        // asks whether a SIG* name is in it.
+        return { os: { signals: __native.constants } };
+    default:
+        throw new Error(`No such binding: ${name}`);
+    }
+};

@@ -3,7 +3,7 @@
 // Socket is a stream.Duplex over the libuv handles in runtime/src/net.c, which
 // is the whole reason the handles are first-party. Building on txiki's public
 // PipeSocket would have meant WHATWG streams with no ref, unref or cork; here
-// cork/uncork and _writev arrive free from the Phase 1 stream port, so a corked
+// cork/uncork and _writev arrive free from the stream module, so a corked
 // batch becomes one uv_write with several buffers and one writev() syscall.
 // That is exactly what tessel-export.js does around every SPI command batch,
 // and its unref() on the spid socket is why a Tessel script exits at all.
@@ -12,7 +12,7 @@
 
 'use strict';
 
-const { Duplex } = require('stream');
+const { Duplex, addAbortSignal } = require('stream');
 const EventEmitter = require('events');
 
 const binding = __native.net;
@@ -143,106 +143,138 @@ function toBuffer(chunk, encoding) {
 }
 
 
-// Node's stream and socket constructors work with or without `new`, because
-// they predate classes and a decade of code calls them bare. An ES class throws
-// when called. A proxy that forwards a plain call to construct keeps the class
-// — and instanceof, and subclassing — while accepting both spellings.
-function callableWithoutNew(Cls) {
-    return new Proxy(Cls, {
-        apply(target, thisArg, args) {
-            return Reflect.construct(target, args);
+// Socket and Server are constructor functions with their methods written as
+// class bodies. Functions, because they predate classes and a decade of code
+// depends on it: they are called without `new`, and inherited from with
+// `net.Socket.call(this)` and util.inherits — as Node's own http.Server does.
+// An ES class refuses both. They can still be extended by one.
+function inherit(Ctor, Parent, methods) {
+    const { constructor: _, ...descriptors } = Object.getOwnPropertyDescriptors(methods.prototype);
+
+    Object.setPrototypeOf(Ctor, Parent);
+    Object.setPrototypeOf(Ctor.prototype, Parent.prototype);
+    Object.defineProperties(Ctor.prototype, descriptors);
+}
+
+const kNormalized = Symbol('normalizedArgs');
+
+// connect() and createConnection() arguments, as [options, callback]. Marked,
+// because http.Agent normalizes once and passes the pair on. A numeric string is
+// a port, not a path — `server.listen(process.env.PORT)` has always worked.
+function normalizeArgs(args) {
+    const [first, second] = args;
+    const last = args[args.length - 1];
+    let options = {};
+
+    if (typeof first === 'object' && first !== null) {
+        options = first;
+    } else if (typeof first === 'string' && !(Number(first) >= 0)) {
+        options.path = first;
+    } else if (args.length > 0) {
+        options.port = first;
+
+        if (typeof second === 'string') {
+            options.host = second;
         }
-    });
+    }
+
+    const pair = [options, typeof last === 'function' ? last : null];
+
+    pair[kNormalized] = true;
+
+    return pair;
 }
 
 // --- Socket ------------------------------------------------------------------
 
-class Socket extends Duplex {
-    constructor(options = {}) {
-        const opts = typeof options === 'object' && options !== null ? options : {};
-
-        // allowHalfOpen is handed to Duplex as true and enforced here instead.
-        // Duplex arms its auto-end with a single once('end'), which the first
-        // connection uses up — and a net.Socket can be connected again after it
-        // closes, so the rule has to outlive one connection.
-        super({
-            allowHalfOpen: true,
-            autoDestroy: true,
-            emitClose: true,
-            decodeStrings: false,
-            readable: opts.readable,
-            writable: opts.writable,
-            readableHighWaterMark: opts.readableHighWaterMark,
-            writableHighWaterMark: opts.writableHighWaterMark
-        });
-
-        this._handle = opts.handle ?? null;
-        this._pendingConnect = null;
-        this._reading = false;
-        this._wantRead = false;
-        this._refed = true;
-
-        // One-directional sockets exist: the parent's end of a child's stdin can
-        // only be written, and libuv refuses to read from it at all.
-        this._canRead = opts.readable !== false;
-
-        // manualStart: do not read until something consumes. process.stdin
-        // needs it — a handle that is reading holds the loop open, and merely
-        // touching process.stdin must not keep a program alive.
-        this._manualStart = opts.manualStart === true;
-
-        this.allowHalfOpen = opts.allowHalfOpen === true;
-        this.on('end', () => {
-            // A tick later, as Duplex does it: the caller's own 'end' listeners
-            // still see a writable socket and may send a last word.
-            process.nextTick(() => {
-                if (!this.allowHalfOpen && !this.writableEnded && !this.destroyed) {
-                    this.end();
-                }
-            });
-        });
-
-        this.connecting = false;
-        this.bytesRead = 0;
-        this.bytesWritten = 0;
-        this.remoteAddress = undefined;
-        this.remotePort = undefined;
-        this.remoteFamily = undefined;
-        this.localAddress = undefined;
-        this.localPort = undefined;
-
-        this._timeout = null;
-        this._timeoutHandle = null;
-
-        if (this._handle) {
-            this._afterConnect(false);
-        } else if (opts.fd !== undefined) {
-            this._handle = binding.guess(opts.fd) === 'tcp' ? binding.tcp() : binding.pipe();
-            this._handle.open(opts.fd);
-            this._afterConnect(false);
-        }
+function Socket(options) {
+    if (!(this instanceof Socket)) {
+        return new Socket(options);
     }
 
+    if (typeof options === 'number') {
+        options = { fd: options };
+    }
+
+    const opts = typeof options === 'object' && options !== null ? options : {};
+
+    // allowHalfOpen is handed to Duplex as true and enforced here instead.
+    // Duplex arms its auto-end with a single once('end'), which the first
+    // connection uses up — and a net.Socket can be connected again after it
+    // closes, so the rule has to outlive one connection.
+    Duplex.call(this, {
+        allowHalfOpen: true,
+        autoDestroy: true,
+        // 'close' carries had_error, so _destroy emits it.
+        emitClose: false,
+        decodeStrings: false,
+        readable: opts.readable,
+        writable: opts.writable,
+        readableHighWaterMark: opts.readableHighWaterMark,
+        writableHighWaterMark: opts.writableHighWaterMark
+    });
+
+    this._handle = opts.handle ?? null;
+    this._pendingConnect = null;
+    this._reading = false;
+    this._wantRead = false;
+    this._refed = true;
+
+    // One-directional sockets exist: the parent's end of a child's stdin can
+    // only be written, and libuv refuses to read from it at all.
+    this._canRead = opts.readable !== false;
+
+    // manualStart: do not read until something consumes. process.stdin
+    // needs it — a handle that is reading holds the loop open, and merely
+    // touching process.stdin must not keep a program alive.
+    this._manualStart = opts.manualStart === true;
+
+    this.allowHalfOpen = opts.allowHalfOpen === true;
+    this.on('end', () => {
+        // A tick later, as Duplex does it: the caller's own 'end' listeners
+        // still see a writable socket and may send a last word.
+        process.nextTick(() => {
+            if (!this.allowHalfOpen && !this.writableEnded && !this.destroyed) {
+                this.end();
+            }
+        });
+    });
+
+    this.connecting = false;
+    this.bytesRead = 0;
+    this.bytesWritten = 0;
+    this.remoteAddress = undefined;
+    this.remotePort = undefined;
+    this.remoteFamily = undefined;
+    this.localAddress = undefined;
+    this.localPort = undefined;
+    this.localFamily = undefined;
+
+    this._timeoutHandle = null;
+    this._server = null;
+
+    // Asked for before there is a handle to apply them to, and kept.
+    this._noDelay = opts.noDelay === true;
+    this._keepAlive = opts.keepAlive === true ? [true, Math.floor((opts.keepAliveInitialDelay ?? 0) / 1000)] : null;
+
+    if (opts.signal) {
+        addAbortSignal(opts.signal, this);
+    }
+
+    if (this._handle) {
+        this._afterConnect(false);
+    } else if (opts.fd !== undefined) {
+        this._handle = binding.guess(opts.fd) === 'tcp' ? binding.tcp() : binding.pipe();
+        this._handle.open(opts.fd);
+        this._afterConnect(false);
+    }
+}
+
+inherit(Socket, Duplex, class {
     // --- connecting ----------------------------------------------------------
 
     connect(...args) {
-        let options = args[0];
-        let connectListener = args[args.length - 1];
-
-        if (typeof connectListener !== 'function') {
-            connectListener = undefined;
-        }
-
-        // connect(port[, host][, cb]) and connect(path[, cb]) both exist.
-        if (typeof options === 'number') {
-            options = { port: options, host: typeof args[1] === 'string' ? args[1] : 'localhost' };
-        } else if (typeof options === 'string') {
-            options = { path: options };
-        }
-
-        if (typeof options !== 'object' || options === null) {
-            throw invalidArg('options', 'object', options);
-        }
+        let [options, connectListener] = args[0]?.[kNormalized] ? args[0] : normalizeArgs(args);
 
         // Validate before anything is scheduled, so a bad port is an error at
         // the call rather than a connection to somewhere else.
@@ -256,6 +288,12 @@ class Socket extends Duplex {
             }
 
             options = { ...options, port: validatePort(options.port) };
+
+            if (options.localAddress && isIP(options.localAddress) === 0) {
+                throw Object.assign(new TypeError(`Invalid IP address: ${options.localAddress}`), {
+                    code: 'ERR_INVALID_IP_ADDRESS'
+                });
+            }
         }
 
         if (options.lookup !== undefined && typeof options.lookup !== 'function') {
@@ -268,6 +306,7 @@ class Socket extends Duplex {
         if (this.destroyed) {
             this._undestroy();
             this._handle = null;
+            this._server = null;
             this._reading = false;
             this._wantRead = false;
             this.bytesRead = 0;
@@ -285,7 +324,7 @@ class Socket extends Duplex {
             this._connectHandle(options.path, undefined);
         } else if (isIP(options.host ?? '') !== 0) {
             this._adopt(binding.tcp());
-            this._connectHandle(options.host, options.port);
+            this._connectHandle(options.host, options.port, options);
         } else {
             // A name, so it has to be resolved first — the one asynchronous step
             // before the connect itself. options.lookup replaces the resolver,
@@ -322,7 +361,7 @@ class Socket extends Duplex {
                 }
 
                 this._adopt(binding.tcp());
-                this._connectHandle(address, options.port);
+                this._connectHandle(address, options.port, options);
             });
 
             // dns is required here rather than at the top: it requires net for
@@ -346,7 +385,20 @@ class Socket extends Duplex {
         }
     }
 
-    _connectHandle(target, port) {
+    _connectHandle(target, port, { localAddress, localPort } = {}) {
+        if (localAddress || localPort) {
+            const from = localAddress || (isIP(target) === 6 ? '::' : '0.0.0.0');
+
+            try {
+                this._handle.bind(from, localPort ?? 0);
+            } catch (err) {
+                this.connecting = false;
+                this.destroy(withEndpoint(err, 'bind', from, localPort, false));
+
+                return;
+            }
+        }
+
         this._handle.connect(String(target), port ?? 0, guard(err => {
             this.connecting = false;
 
@@ -367,12 +419,21 @@ class Socket extends Duplex {
         if (local) {
             this.localAddress = local.address;
             this.localPort = local.port;
+            this.localFamily = local.family;
         }
 
         if (remote) {
             this.remoteAddress = remote.address;
             this.remotePort = remote.port;
             this.remoteFamily = remote.family;
+        }
+
+        if (this._noDelay) {
+            this._handle.setNoDelay(true);
+        }
+
+        if (this._keepAlive) {
+            this._handle.setKeepAlive(...this._keepAlive);
         }
 
         if (emit) {
@@ -424,18 +485,15 @@ class Socket extends Duplex {
                 // ended-but-silent forever, and a server waiting on that
                 // connection never finishes closing.
                 //
-                // This is not a quirk of our readable-stream port — Node's
-                // streams behave identically, down to the same four cases — so
-                // do not remove it on the theory that newer streams would end
-                // by themselves. Node's own net.Socket does the same kick; that
-                // is the difference, and it is invisible from the stream API.
+                // Streams do not end by themselves in this situation, in any
+                // version; Node's own net.Socket does the same kick.
                 this.read(0);
 
                 return;
             }
 
             this.bytesRead += chunk.length;
-            this._resetTimeout();
+            this._unrefTimer();
 
             // Node's Buffer, not a bare Uint8Array: era code calls toString()
             // and the read* family on what it gets from a socket.
@@ -478,7 +536,16 @@ class Socket extends Duplex {
     // the path tessel-export.js leans on around every SPI command batch.
     _writev(chunks, callback) {
         if (this.connecting) {
-            this.once('connect', () => this._writev(chunks, callback));
+            // Destroyed first, the write still has to be answered.
+            const closed = () => callback(Object.assign(
+                new Error('Socket closed before the connection was established'),
+                { code: 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION' }));
+
+            this.once('close', closed);
+            this.once('connect', () => {
+                this.removeListener('close', closed);
+                this._writev(chunks, callback);
+            });
 
             return;
         }
@@ -496,7 +563,7 @@ class Socket extends Duplex {
             total += buffer.length;
         }
 
-        this._resetTimeout();
+        this._unrefTimer();
 
         // The handle calls back exactly once whether or not the write went out
         // inline, so there is only one completion path to get right here.
@@ -553,20 +620,30 @@ class Socket extends Duplex {
     }
 
     _destroy(err, callback) {
+        this.connecting = false;
         this._stopReading();
         this._clearTimeout();
 
         const handle = this._handle;
+        const server = this._server;
+        const closed = () => this.emit('close', Boolean(err));
 
         this._handle = null;
+        this._server = null;
 
-        if (!handle) {
-            callback(err);
-
-            return;
+        if (handle) {
+            handle.close(guard(closed));
+        } else {
+            process.nextTick(closed);
         }
 
-        handle.close(guard(() => callback(err)));
+        // The callback reports the error, and 'error' comes before 'close'.
+        callback(err);
+
+        if (server) {
+            server._connections--;
+            server._maybeEmitClose();
+        }
     }
 
     // --- the rest ------------------------------------------------------------
@@ -591,17 +668,27 @@ class Socket extends Duplex {
         return this._handle.sockname(false) ?? {};
     }
 
-    setNoDelay(enable = true) {
-        if (this._handle) {
+    setNoDelay(enable) {
+        enable = enable === undefined || Boolean(enable);
+
+        if (this._handle && !this.connecting && enable !== this._noDelay) {
             this._handle.setNoDelay(enable);
         }
+
+        this._noDelay = enable;
 
         return this;
     }
 
-    setKeepAlive(enable = true, initialDelay = 0) {
-        if (this._handle) {
-            this._handle.setKeepAlive(enable, Math.floor(initialDelay / 1000));
+    setKeepAlive(enable, initialDelay) {
+        if (enable !== null && typeof enable === 'object') {
+            ({ enable, initialDelay } = enable);
+        }
+
+        this._keepAlive = [Boolean(enable), ~~(initialDelay / 1000)];
+
+        if (this._handle && !this.connecting) {
+            this._handle.setKeepAlive(...this._keepAlive);
         }
 
         return this;
@@ -622,37 +709,42 @@ class Socket extends Duplex {
             throw err;
         }
 
-        if (callback !== undefined) {
-            if (typeof callback !== 'function') {
-                throw invalidArg('callback', 'function', callback);
-            }
-
-            // Nothing will ever be idle on a destroyed socket, so there is
-            // nothing to time out; arming a timer here fired 'timeout' on it.
-            if (!this.destroyed) {
-                this.once('timeout', callback);
-            }
+        if (callback !== undefined && typeof callback !== 'function') {
+            throw invalidArg('callback', 'function', callback);
         }
 
+        // Nothing will ever be idle on a destroyed socket, so there is nothing
+        // to time out; arming a timer here fired 'timeout' on it.
         if (this.destroyed) {
             return this;
         }
 
-        this._timeout = msecs > 0 ? msecs : null;
-        this._resetTimeout();
+        this.timeout = msecs;
+        this._clearTimeout();
+
+        if (msecs === 0) {
+            if (callback) {
+                this.removeListener('timeout', callback);
+            }
+
+            return this;
+        }
+
+        this._timeoutHandle = setTimeout(() => this.emit('timeout'), msecs);
+        this._timeoutHandle.unref();
+
+        if (callback) {
+            this.once('timeout', callback);
+        }
 
         return this;
     }
 
-    _resetTimeout() {
-        this._clearTimeout();
-
-        if (this._timeout) {
-            this._timeoutHandle = setTimeout(() => this.emit('timeout'), this._timeout);
-
-            if (this._timeoutHandle && typeof this._timeoutHandle.unref === 'function') {
-                this._timeoutHandle.unref();
-            }
+    // Activity: the inactivity timer starts again. Node's name for it, because
+    // http calls it.
+    _unrefTimer() {
+        if (this._timeoutHandle) {
+            this._timeoutHandle.refresh();
         }
     }
 
@@ -686,7 +778,14 @@ class Socket extends Duplex {
 
         return this;
     }
-}
+});
+
+Object.defineProperty(Socket.prototype, 'pending', {
+    configurable: true,
+    get() {
+        return !this._handle || this.connecting;
+    }
+});
 
 Object.defineProperty(Socket.prototype, 'readyState', {
     configurable: true,
@@ -720,33 +819,41 @@ Object.defineProperty(Socket.prototype, 'bufferSize', {
 
 // --- Server ------------------------------------------------------------------
 
-class Server extends EventEmitter {
-    constructor(options, connectionListener) {
-        super();
-
-        if (typeof options === 'function') {
-            connectionListener = options;
-            options = {};
-        }
-
-        this._options = options ?? {};
-        this._handle = null;
-        this._connections = 0;
-        this._closed = false;
-        this._refed = true;
-        this.listening = false;
-        this.maxConnections = undefined;
-
-        if (connectionListener) {
-            this.on('connection', connectionListener);
-        }
+function Server(options, connectionListener) {
+    if (!(this instanceof Server)) {
+        return new Server(options, connectionListener);
     }
 
+    EventEmitter.call(this);
+
+    if (typeof options === 'function') {
+        connectionListener = options;
+        options = {};
+    }
+
+    if (options !== undefined && options !== null && typeof options !== 'object') {
+        throw invalidArg('options', 'object', options);
+    }
+
+    this._options = options ?? {};
+    this._handle = null;
+    this._connections = 0;
+    this._closed = false;
+    this._refed = true;
+    this.listening = false;
+    this.maxConnections = undefined;
+
+    if (connectionListener) {
+        this.on('connection', connectionListener);
+    }
+}
+
+inherit(Server, EventEmitter, class {
     listen(...args) {
         let options = args[0];
         const callback = args.find(a => typeof a === 'function');
 
-        if (typeof options === 'number') {
+        if (typeof options === 'number' || (typeof options === 'string' && Number(options) >= 0)) {
             options = { port: options, host: typeof args[1] === 'string' ? args[1] : undefined };
         } else if (typeof options === 'string') {
             options = { path: options };
@@ -871,13 +978,27 @@ class Server extends EventEmitter {
             return;
         }
 
-        const socket = new Socket({ handle, allowHalfOpen: this._options.allowHalfOpen === true });
-
-        this._connections++;
-        socket.once('close', () => {
-            this._connections--;
-            this._maybeEmitClose();
+        const { allowHalfOpen, pauseOnConnect, noDelay, keepAlive, keepAliveInitialDelay, highWaterMark } = this._options;
+        const socket = new Socket({
+            handle,
+            allowHalfOpen,
+            noDelay,
+            keepAlive,
+            keepAliveInitialDelay,
+            manualStart: pauseOnConnect === true,
+            readableHighWaterMark: highWaterMark,
+            writableHighWaterMark: highWaterMark
         });
+
+        if (pauseOnConnect) {
+            socket.pause();
+        }
+
+        // Counted down again by the socket's own _destroy, so a program that
+        // removes its 'close' listeners cannot leave the server waiting.
+        this._connections++;
+        socket.server = this;
+        socket._server = this;
 
         this.emit('connection', socket);
     }
@@ -960,31 +1081,49 @@ class Server extends EventEmitter {
 
         return this;
     }
-}
+
+    [Symbol.for('nodejs.rejection')](err, event, socket) {
+        if (event === 'connection') {
+            socket.destroy(err);
+        } else {
+            this.emit('error', err);
+        }
+    }
+
+    async [Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')]() {
+        if (this._handle) {
+            await new Promise((resolve, reject) => this.close(err => (err ? reject(err) : resolve())));
+        }
+    }
+});
 
 // --- module surface ----------------------------------------------------------
 
 function createConnection(...args) {
-    const socket = new Socket(typeof args[0] === 'object' && args[0] !== null ? args[0] : {});
+    const normalized = normalizeArgs(args);
+    const [options] = normalized;
+    const socket = new Socket(options);
 
-    return socket.connect(...args);
+    if (options.timeout) {
+        socket.setTimeout(options.timeout);
+    }
+
+    return socket.connect(normalized);
 }
 
 function createServer(options, connectionListener) {
     return new Server(options, connectionListener);
 }
 
-const CallableSocket = callableWithoutNew(Socket);
-const CallableServer = callableWithoutNew(Server);
-
 module.exports = {
-    Socket: CallableSocket,
-    Stream: CallableSocket,
-    Server: CallableServer,
+    Socket,
+    Stream: Socket,
+    Server,
     createConnection,
     connect: createConnection,
     createServer,
     isIP,
     isIPv4,
-    isIPv6
+    isIPv6,
+    _normalizeArgs: normalizeArgs
 };

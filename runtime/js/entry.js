@@ -55,7 +55,6 @@ function registerCoreModules() {
     // modern code both import directly, and resolving them through the parent
     // keeps them lazy: require('fs/promises') costs what require('fs') costs.
     defineCoreAlias('fs/promises', { module: 'fs', property: 'promises' });
-    defineCoreAlias('stream/promises', { module: 'stream', property: 'promises' });
     defineCoreAlias('path/posix', { module: 'path', property: 'posix' });
     defineCoreAlias('path/win32', { module: 'path', property: 'win32' });
     defineCoreAlias('assert/strict', { module: 'assert', property: 'strict' });
@@ -266,10 +265,15 @@ function defineStdout(name, fd) {
             stream._isStdio = true;
             stream.isTTY = native.isTTY(fd);
 
-            // The process's own output cannot be closed out from under it.
-            stream.destroy = () => stream;
+            // The process's own output cannot be closed out from under it, so
+            // destroying it is undone as soon as it is done — Node's
+            // dummyDestroy. destroy() itself has to stay: it is what emits
+            // 'error' when a write fails, and 'close' for whoever is waiting.
             stream.destroySoon = stream.destroy;
-            stream._destroy = (err, callback) => callback(err);
+            stream._destroy = function (err, callback) {
+                callback(err);
+                this._undestroy();
+            };
 
             if (stream.isTTY) {
                 const tty = internalRequire('tty');

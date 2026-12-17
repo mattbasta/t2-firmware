@@ -95,65 +95,26 @@ No decision has been made against these; they are queued.
 - **`fs.openAsBlob`**, **`Utf8Stream`**, **`mkdtempDisposableSync`** — modern
   Node surface with no caller in sight.
 
-## How far behind the stream port is
+## Streams and events
 
-`node:stream` is a port of `readable-stream` v3.6.2, which is not an independent
-reimplementation: it is Node's own `lib/internal/streams/` extracted and
-republished by the Node streams working group, which is why our streams and
-Node's agree exactly on the mechanics that have not changed. Measured against
-Node 26 on 2026-09-09, a pushed EOF with no consumer behaves identically on
-both — no `'end'` until something reads, `'end'` after `read(0)` or `resume()`,
-no early end while data is buffered.
+`node:stream` and `node:events` are Node 26.13.1's own files, unedited but for
+one import (`runtime/scripts/harvest-node.py` shows the difference). What they
+do not do here is what the rest of the runtime lacks:
 
-v3.6.2 tracks roughly Node 10–12, though, so the gap is real. What it amounts to:
-
-**One behavioral difference, and it is the one to remember.** `autoDestroy`
-defaults to **`false`** here and `true` in Node 26, which changes when a stream
-is destroyed and when `'close'` fires. Our own modules are unaffected —
-`net.Socket` and the `fs` streams both pass `autoDestroy: true` explicitly — but
-a stream a *user* constructs will behave differently from the same code on Node.
-
-**Surface added to Node after v3.6.2**, none of which era code can be reaching
-for, listed so nobody has to diff it again:
-
-- Iterator helpers on `Readable.prototype`: `map`, `filter`, `forEach`,
-  `toArray`, `some`, `every`, `find`, `reduce`, `drop`, `take`, `flatMap`,
-  `iterator`, `compose`.
-- State inspection: `readableEnded`, `readableAborted`, `readableDidRead`,
-  `readableEncoding`, `readableObjectMode`, `closed`, `errored`.
-- Module-level helpers: `compose`, `duplexPair`, `addAbortSignal`, `destroy`,
-  `isDisturbed`, `isErrored`, `isReadable`, `isWritable`, `isDestroyed`,
-  `getDefaultHighWaterMark`, `setDefaultHighWaterMark`.
-- Web-stream interop: `Readable.fromWeb`, `Readable.toWeb`.
-
-Present and working: `pipeline`, `finished`, `stream.promises`, `Readable.from`,
-and `Symbol.asyncIterator`. Of the gaps, `autoDestroy` and the state getters are
-the only ones a moderately recent package is likely to touch; the rest are
-Node 16-and-later conveniences.
-
-**Two defects in the port itself, both fixed locally.** `autoDestroy` is off by
-default in v3.6.2, so upstream seldom exercised it; `net.Socket` and the `fs`
-streams turn it on, as Node's do, and that exposed two things Node's own test
-suite caught as hangs:
-
-- A failed write on an autoDestroy stream raised `'close'` and never `'error'`
-  — `onwriteError` marked the error as emitted before handing it to
-  `destroy()`, which then declined to emit it. An `EPIPE` on a socket was
-  silent.
-- `for await` over a half-open `Duplex` never finished, because the async
-  iterator waited for the writable side too.
-
-Both carry a "Local modification" comment at the site and a line in the file's
-provenance header.
-
-**The trap this replaced.** A `net` bug was first explained as our older streams
-diverging from Node's, which was wrong and pointed at the wrong layer. The
-streams agreed; the difference was between our `net.js` and Node's. Node's
-*module* implementations do work on top of streams that is invisible from the
-stream API — `net.Socket` calls `read(0)` on connect and after EOF, and nothing
-about the stream contract says so. Expect more of that in `http`, which leans on
-streams far harder than `net` does, and measure Node rather than reasoning from
-the stream docs.
+- **Web-stream interop.** `Readable.toWeb`, `Readable.fromWeb` and the
+  `Writable` and `Duplex` equivalents throw the omission error. Web streams
+  themselves are global.
+- **`stream/iter`, `stream/web`, `stream/consumers`** are not modules here. The
+  first is experimental in Node too.
+- **`EventTarget` introspection.** `events.getEventListeners(target)`,
+  `listenerCount(target)` and `getMaxListeners(target)` know about
+  `EventEmitter`s only; the `EventTarget` is txiki's and keeps its listeners to
+  itself.
+- **Microtasks run inside `dispatchEvent`.** txiki drains the promise queue after
+  each `EventTarget` listener, including when a script called `dispatchEvent()`
+  or `AbortController.abort()` itself. Node does not, so a promise callback can
+  run here in the middle of the function that called `abort()`. It is a defect,
+  not a decision: the fix belongs in the txiki fork.
 
 ## A note on build variants
 

@@ -152,6 +152,18 @@ async function main() {
     eq(await util.promisify(setTimeout)(1, 'value'), 'value', 'promisify(setTimeout) resolves with the value');
     eq(await util.promisify(setImmediate)('now'), 'now', 'promisify(setImmediate) resolves with the value');
 
+    // refresh() restarts a timer that has fired, but not one that was cleared.
+    let refires = 0;
+    const again = setTimeout(() => refires++, 1);
+    const cleared = setTimeout(() => refires += 100, 1);
+
+    clearTimeout(cleared);
+    cleared.refresh();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    again.refresh();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    eq(refires, 2, 'refresh() re-arms a fired timer and leaves a cleared one alone');
+
     // A thrown error in a timer is an uncaught exception.
     await new Promise(resolve => {
         const onUncaught = err => {

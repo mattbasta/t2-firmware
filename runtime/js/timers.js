@@ -56,6 +56,7 @@ class Timeout {
         this._timerArgs = args;
         this._repeat = repeat ? delay : null;
         this._destroyed = false;
+        this._cleared = false;
         this._id = nextId++;
         this._handle = native.timer(() => this._fire());
 
@@ -94,9 +95,12 @@ class Timeout {
         return this._handle.hasRef();
     }
 
-    // Restart the countdown without allocating a new timer.
+    // Restart the countdown without allocating a new timer. One that has fired
+    // can be started again; one that was cleared stays cleared.
     refresh() {
-        if (!this._destroyed) {
+        if (!this._cleared) {
+            this._destroyed = false;
+            active.set(this._id, this);
             this._handle.start(this._idleTimeout, this._repeat ?? 0);
         }
 
@@ -104,6 +108,8 @@ class Timeout {
     }
 
     close() {
+        this._cleared = true;
+
         if (!this._destroyed) {
             this._destroyed = true;
             active.delete(this._id);

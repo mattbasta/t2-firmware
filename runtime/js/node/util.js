@@ -96,7 +96,7 @@ function inspect(value, options = {}) {
         }
 
         if (remaining < 0) {
-            return Array.isArray(val) ? '[Array]' : '[Object]';
+            return `[${(Object.getPrototypeOf(val) === null ? '' : val.constructor?.name) || 'Object'}]`;
         }
 
         seen.add(val);

@@ -11,11 +11,11 @@ test-child-process-constructor.js { TypeError: The "options.file" argument must 
 test-child-process-cwd.js { AssertionError: 'undefined' strictEqual 'number'
 test-child-process-dgram-reuseport.js { Error: Cannot find module 'dgram': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
 test-child-process-disconnect.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
-test-child-process-env.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-child-process-env.js AssertionError: false == true
 test-child-process-exec-abortcontroller-promisified.js { AssertionError: Missing expected exception.
 test-child-process-exec-kill-throws.js { Error: Cannot find module 'internal/child_process'
 test-child-process-execFile-promisified-abortController.js { AssertionError: Missing expected exception.
-test-child-process-execfile.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-child-process-execfile.js AssertionError: -1 strictEqual 'EPERM'
 test-child-process-fork-abort-signal.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
 test-child-process-fork-advanced-header-serialization.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
 test-child-process-fork-and-spawn.js { Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See ru
@@ -60,7 +60,7 @@ test-child-process-spawn-timeout-kill-signal.js { TypeError: The "timeout" argum
 test-child-process-spawn-typeerror.js { AssertionError: Missing expected exception.
 test-child-process-spawnsync-kill-signal.js { Error: Cannot find module 'internal/child_process'
 test-child-process-spawnsync-shell.js { Error: Cannot find module 'internal/child_process'
-test-child-process-spawnsync-validation-errors.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-child-process-spawnsync-validation-errors.js AssertionError: Missing expected exception.
 test-child-process-stdin-ipc.js { Error: child_process 'ipc' stdio is not implemented by this runtime: there is no IPC channel in this runtime; fork() is omitted for the same reason. See runtime/docs/omissions.md.
 test-child-process-stdio-reuse-readable-stdio.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-child-process-stdio.js { Error: child_process 'ipc' stdio is not implemented by this runtime: there is no IPC channel in this runtime; fork() is omitted for the same reason. See runtime/docs/omissions.md.
@@ -74,11 +74,18 @@ test-console-formatTime.js Error: Cannot find module 'internal/util/debuglog'
 test-console-group.js This is the outer level
 test-console-instance.js 
 test-console-issue-43095.js { proxy: [Getter/Setter], revoke: [Function (anonymous)] }
-test-console-log-stdio-broken-dest.js Error: kaboom
 test-console-no-swallow-stack-overflow.js AssertionError: Missing expected exception.
 test-console-table.js AssertionError: Missing expected exception.
 test-console-tty-colors-per-stream.js AssertionError: 'Hello 42\n' strictEqual 'Hello [33m42[39m\n'
 test-console-tty-colors.js AssertionError: Missing expected exception.
+test-event-emitter-emit-context.js Error: foo
+test-event-emitter-no-error-provided-to-error-event.js Error: Cannot find module 'domain'
+test-events-customevent.js Error: Cannot find module 'internal/event_target'
+test-events-getmaxlisteners.js TypeError: The "emitter" argument must be an instance of EventEmitter or EventTarget. Received an instance of EventTarget
+test-events-on-async-iterator.js Error: Cannot find module 'internal/event_target'
+test-events-once.js Error: boom
+test-events-static-geteventlisteners.js Error: Cannot find module 'internal/event_target'
+test-events-uncaught-exception-stack.js AssertionError: '    at <anonymous> (/home/matt/src/t2-firmware/runtime/test/node-suite/node/parallel/test-events-uncaught-exception-stack.js:16:38)' strictEqual 'Error'
 test-fs-access.js TypeError: not a function
 test-fs-append-file-flush.js { Error: Cannot find module 'node:test'
 test-fs-append-file-sync.js { TypeError: The "buffer" argument must be of type Buffer, TypedArray, or DataView. Received boolean
@@ -102,7 +109,7 @@ test-fs-internal-assertencoding.js { AssertionError: Missing expected exception.
 test-fs-mkdir.js { Error: Cannot find module 'worker_threads'
 test-fs-mkdtemp.js { Error: ENOENT: no such file or directory, mkdtemp 'file:///tmp/t2-node-suite.276116/foo.XXXXXX'
 test-fs-mkdtempDisposableSync.js { Error: Cannot find module 'worker_threads'
-test-fs-negative-zero.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-negative-zero.js Error: fs.watchFile is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See r
 test-fs-non-number-arguments-throw.js { AssertionError: Missing expected exception.
 test-fs-null-bytes.js { Error: ENOENT: no such file or directory, access 'foo'
 test-fs-open-flags.js { Error: Cannot find module 'internal/fs/utils'
@@ -131,7 +138,7 @@ test-fs-promises-file-handle-writer.js { Error: Cannot find module 'stream/iter'
 test-fs-promises-mkdtempDisposable.js { Error: Cannot find module 'worker_threads'
 test-fs-promises-readfile-buffer-option.js { Error: Cannot find module 'internal/test/binding'
 test-fs-promises-readfile.js { Error: Cannot find module 'internal/test/binding'
-test-fs-promises-watch-iterator.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-promises-watch-iterator.js Error: fs.promises.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. 
 test-fs-promises-watch.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-write-optional-params.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-writefile.js Mismatched noop function calls. Expected exactly 1, actual 0.
@@ -148,17 +155,17 @@ test-fs-read-stream-file-handle.js timed out
 test-fs-read-stream-inherit.js { AssertionError: undefined strictEqual 1
 test-fs-read-stream-patch-open.js { Error: ENOENT: no such file or directory, open 'asd'
 test-fs-read-stream-throw-type-error.js { AssertionError: Missing expected exception.
-test-fs-read-stream.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-read-stream.js AssertionError: Missing expected exception.
 test-fs-read-type.js { TypeError: The "buffer" argument must be of type Buffer, TypedArray, or DataView. Received number
 test-fs-read.js { AssertionError: Missing expected exception.
 test-fs-readSync-optional-params.js TypeError: cannot convert BigInt to number
-test-fs-readdir-recursive-permission.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-readdir-recursive-permission.js AssertionError: false == true
 test-fs-readdir-recursive-tree.js { AssertionError: [ '.hidden', 'a', 'd', 'empty', 'top' ] deepStrictEqual [ '.hidden', 'a', 'd', 'empty', 'top', '.hidden/5', 'a/1', 'a/b', 'd/4', 'd/dangling', 'd/link-to-a', 'd/link-to-file', 'a/b/2
 test-fs-readdir-recursive.js { Error: Cannot find module 'node:test'
 test-fs-readdir-types.js { Error: Cannot find module 'internal/test/binding'
 test-fs-readdir-ucs2.js { AssertionError: <Buffer 3d 00 fd ff 04 00 fd ff> deepStrictEqual <Buffer 3d d8 04 dc>
 test-fs-readfile-buffer-option.js { Error: Cannot find module 'internal/test/binding'
-test-fs-readfile-error.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-readfile-error.js TypeError: The "path" argument must be of type string, Buffer, or URL. Received function
 test-fs-readfile-one-roundtrip.js { Error: Cannot find module 'async_hooks'
 test-fs-readfile-utf8-fast-path.js { Error: Cannot find module 'node:test'
 test-fs-readfile.js { Error: Cannot find module '../../test/common/tmpdir'
@@ -168,12 +175,12 @@ test-fs-readv.js TypeError: cannot read property 'length' of null
 test-fs-ready-event-stream.js { AssertionError: undefined strictEqual true
 test-fs-realpath-buffer-encoding.js { AssertionError: '/home/matt/src/t2-firmware/runtime/test/node-suite/node/fixtures' strictEqual '栯浯⽥慭瑴猯捲琯ⴲ楦浲慷敲爯湵楴敭琯獥⽴潮敤猭極整港摯⽥楦瑸牵獥'
 test-fs-realpath-native.js { Error: ENOENT: no such file or directory, realpath './test/parallel/test-fs-realpath-native.js'
-test-fs-realpath-pipe.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-realpath-stale-stat-values.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-realpath-pipe.js require('fs').realpath('/dev/stdin', (err, resolvedPath) => {
+test-fs-realpath-stale-stat-values.js Error: Cannot find module 'internal/fs/utils'
 test-fs-realpath.js { Error: Cannot find module 'worker_threads'
 test-fs-rename-type-check.js { TypeError: The "oldPath" argument must be of type string, Buffer, or URL. Received boolean
-test-fs-rm.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-rmSync-special-char-additional-error.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-rm.js Error: Cannot find module 'internal/fs/utils'
+test-fs-rmSync-special-char-additional-error.js AssertionError: 'unlink' strictEqual 'rm'
 test-fs-rmdir-recursive-error.js TypeError: The property 'options.recursive' is no longer supported. Received true
 test-fs-stat-abort-test.js { Error: Cannot find module 'node:test'
 test-fs-stat-bigint.js { AssertionError: 66306 !== 66306n
@@ -187,7 +194,7 @@ test-fs-stream-fs-options.js { AssertionError: createWriteStream options.fs.open
 test-fs-stream-windows-handle.js { AssertionError: Missing expected exception.
 test-fs-symlink.js { TypeError: The "target" argument must be of type string, Buffer, or URL. Received boolean
 test-fs-sync-fd-leak.js { Error: Cannot find module 'internal/test/binding'
-test-fs-syncwritestream.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-syncwritestream.js AssertionError: [ { instance: true, writable: true }, { instance: true, writable: true } ] deepStrictEqual [ { instance: true, readable: false, writable: true }, { instance: true, readable: false, wri
 test-fs-timestamp-parsing-error.js TypeError: not a function
 test-fs-truncate.js { AssertionError: Missing expected exception.
 test-fs-util-validateoffsetlength.js { Error: Cannot find module 'internal/fs/utils'
@@ -198,15 +205,15 @@ test-fs-watch-close-when-destroyed.js { Error: fs.watch is not implemented by th
 test-fs-watch-encoding.js { Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See run
 test-fs-watch-enoent.js { Error: Cannot find module 'internal/test/binding'
 test-fs-watch-file-enoent-after-deletion.js { Error: fs.watchFile is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See
-test-fs-watch-ignore-function.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-glob.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-invalid.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-mixed.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-recursive-glob-subdirectories.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-recursive-glob.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-recursive-mixed.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-recursive-regexp.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-fs-watch-ignore-regexp.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-watch-ignore-function.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-glob.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-invalid.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-mixed.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-recursive-glob-subdirectories.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-recursive-glob.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-recursive-mixed.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-recursive-regexp.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
+test-fs-watch-ignore-regexp.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
 test-fs-watch-recursive-add-file-to-existing-subfolder.js { Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See run
 test-fs-watch-recursive-add-file-to-new-folder.js { Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See run
 test-fs-watch-recursive-add-file-with-url.js Mismatched noop function calls. Expected exactly 1, actual 0.
@@ -216,7 +223,7 @@ test-fs-watch-recursive-assert-leaks.js { Error: fs.watch is not implemented by 
 test-fs-watch-recursive-delete-race.js { Error: Cannot find module 'internal/fs/watchers'
 test-fs-watch-recursive-delete.js { Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See run
 test-fs-watch-recursive-linux-directory-watchers.js Mismatched noop function calls. Expected exactly 1, actual 0.
-test-fs-watch-recursive-linux-parallel-remove.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-watch-recursive-linux-parallel-remove.js Error: fs.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. See runti
 test-fs-watch-recursive-prefix-sibling.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-watch-recursive-promise.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-watch-recursive-retry-directory-disappears-before-read.js { Error: Cannot find module 'internal/fs/watchers'
@@ -244,7 +251,7 @@ test-fs-write-file-sync.js { Error: Cannot find module 'worker_threads'
 test-fs-write-file.js TypeError: cannot read property 'name' of null
 test-fs-write-optional-params.js { AssertionError: function should not have been called at    at throws (<unnamed>:326:9)
 test-fs-write-reuse-callback.js TypeError: not a function
-test-fs-write-sigxfsz.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-write-sigxfsz.js File size limit exceeded (core dumped)
 test-fs-write-stream-autoclose-option.js { AssertionError: Missing expected exception.
 test-fs-write-stream-change-open.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-fs-write-stream-double-close.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
@@ -254,7 +261,7 @@ test-fs-write-stream-err.js first cb
 test-fs-write-stream-file-handle-2.js { AssertionError: expected at least one call to fileHandle.write or fileHandle.writev, got 0
 test-fs-write-stream-flush.js { Error: Cannot find module 'node:test'
 test-fs-write-stream-fs.js Mismatched open function calls. Expected exactly 1, actual 0.
-test-fs-write-stream-patch-open.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-fs-write-stream-patch-open.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
 test-fs-write-stream.js { AssertionError: Missing expected exception.
 test-fs-write-sync-optional-params.js { AssertionError: Missing expected exception.
 test-fs-write.js { AssertionError: undefined notStrictEqual undefined
@@ -263,30 +270,25 @@ test-fs-writefile-with-fd.js TypeError: cannot read property 'name' of null
 test-fs-writev-promises.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-writev-sync.js TypeError: value is not iterable
 test-fs-writev.js { AssertionError: false == true
-test-net-allow-half-open-async-iter-destroy.js timed out
-test-net-allow-half-open-async-iter.js timed out
 test-net-autoselectfamily-attempt-timeout-cli-option.js TypeError: not a function
 test-net-autoselectfamily-attempt-timeout-default-value.js TypeError: not a function
-test-net-autoselectfamily-default.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-net-autoselectfamily.js { Error: Cannot find module 'os': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-net-autoselectfamily-default.js TypeError: not a function
+test-net-autoselectfamily.js Error: ENETUNREACH: network is unreachable, connect
 test-net-better-error-messages-path.js { AssertionError: Missing expected exception.
 test-net-blocklist.js TypeError: not a function
 test-net-boundsocket-transfer-worker.js { Error: Cannot find module 'worker_threads'
 test-net-boundsocket.js TypeError: not a function
 test-net-bytes-written-large.js { AssertionError: 0 strictEqual 10000000
-test-net-child-process-connect-reset.js { Error: Cannot find module 'child_process': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
-test-net-client-bind-twice.js { AssertionError: function should not have been called at    at call (native)
+test-net-child-process-connect-reset.js Error: child_process 'ipc' stdio is not implemented by this runtime: there is no IPC channel in this runtime; fork() is omitted for the same reason. See runtime/docs/omissions.md.
 test-net-connect-abort-controller.js Mismatched <anonymous> function calls. Expected at least 1, actual 0.
 test-net-connect-buffer.js { AssertionError: undefined strictEqual true
 test-net-connect-buffer2.js { AssertionError: undefined strictEqual true
-test-net-connect-immediate-destroy.js { AssertionError: function should not have been called at    at call (native)
 test-net-connect-keepalive.js TypeError: cannot set property 'setKeepAlive' of null
 test-net-connect-memleak.js { Error: Cannot find module 'async_hooks'
-test-net-connect-no-arg.js { TypeError: The "options" argument must be of type object. Received undefined
 test-net-connect-nodelay.js TypeError: cannot set property 'setNoDelay' of null
 test-net-connect-options-fd.js { Error: Cannot find module 'internal/test/binding'
 test-net-connect-options-invalid.js { AssertionError: Missing expected exception.
-test-net-connect-options-port.js { Error: Cannot find module 'dns': it is a core module this runtime has not implemented yet — planned for Phase 2. See runtime/docs/phase2-plan.md.
+test-net-connect-options-port.js RangeError: Port should be >= 0 and < 65536. Received type boolean (true).
 test-net-connect-paused-connection.js TypeError: not a function
 test-net-connect-reset-after-destroy.js TypeError: not a function
 test-net-connect-reset-before-connected.js TypeError: not a function
@@ -303,7 +305,6 @@ test-net-listen-handle-in-cluster-1.js { Error: Cannot find module 'cluster'
 test-net-listen-handle-in-cluster-2.js { Error: Cannot find module 'cluster'
 test-net-listen-invalid-port.js { AssertionError: Missing expected exception.
 test-net-listen-twice.js { Error: Cannot find module 'cluster'
-test-net-local-address-port.js { AssertionError: undefined strictEqual 'IPv4'
 test-net-localerror.js { AssertionError: Missing expected exception.
 test-net-negative-zero.js TypeError: not a function
 test-net-normalize-args.js { Error: Cannot find module 'internal/net'
@@ -312,13 +313,10 @@ test-net-options-lookup.js { AssertionError: Missing expected exception.
 test-net-perf_hooks.js { Error: Cannot find module 'perf_hooks'
 test-net-persistent-nodelay.js { Error: Cannot find module 'internal/test/binding'
 test-net-persistent-ref-unref.js { Error: Cannot find module 'internal/test/binding'
-test-net-pingpong.js { AssertionError: undefined strictEqual Server { _events: [Object: null prototype] { connection: [Function: onSocket] }, _eventsCount: 1, _maxListeners: undefined, _options: { allowHalfOpen: true }, _
 test-net-pipe-with-long-path.js { AssertionError: false == true
-test-net-reconnect.js SERVER listening
 test-net-reuseport.js { Error: EADDRINUSE: address already in use, listen
 test-net-server-blocklist.js TypeError: not a function
 test-net-server-call-listen-multiple-times.js { AssertionError: Missing expected exception.
-test-net-server-capture-rejection.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-net-server-close-before-calling-lookup-callback.js { Error: EINVAL: invalid argument, bind
 test-net-server-close-before-ipc-response.js { Error: Cannot find module 'cluster'
 test-net-server-keepalive.js { AssertionError: The input did not match the regular expression /^2|3$/.
@@ -327,8 +325,6 @@ test-net-server-listen-options-signal.js { AssertionError: Missing expected exce
 test-net-server-listen-options.js { AssertionError: Missing expected exception.
 test-net-server-listen-path.js { AssertionError: 0 notStrictEqual 0
 test-net-server-nodelay.js { AssertionError: function should not have been called at    at apply (native)
-test-net-server-options.js { AssertionError: Missing expected exception.
-test-net-server-pause-on-connect.js { AssertionError: data event should not have happened yet
 test-net-server-reset.js TypeError: not a function
 test-net-server-transfer-worker.js { Error: Cannot find module 'worker_threads'
 test-net-socket-byteswritten.js { AssertionError: 0 strictEqual 7
@@ -343,15 +339,9 @@ test-net-socket-setnodelay.js TypeError: not a function
 test-net-socket-tos.js TypeError: not a function
 test-net-socket-transfer-worker-http.js { Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
 test-net-socket-transfer-worker.js { Error: Cannot find module 'worker_threads'
-test-net-socket-unref-timer-parent-chain.js TypeError: not a function
 test-net-socket-write-after-close.js timed out
-test-net-socket-write-error.js { AssertionError: Missing expected exception.
-test-net-stream.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-net-transfer-guards.js { Error: Cannot find module 'worker_threads'
-test-net-write-after-close.js { AssertionError: function should not have been called at    at apply (native)
 test-net-write-after-end-nt.js Error: write after end
-test-net-write-arguments.js { AssertionError: Missing expected exception.
-test-net-write-cb-on-destroy-before-connect.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-net-write-fully-async-buffer.js TypeError: not a function
 test-net-write-fully-async-hex-string.js TypeError: not a function
 test-os-checked-function.js { Error: Cannot find module 'internal/test/binding'
@@ -437,5 +427,81 @@ test-signal-handler.js Error: Cannot find module 'worker_threads'
 test-signal-safety.js Error: Cannot find module 'internal/test/binding'
 test-stdio-pipe-access.js Error: Cannot find module 'worker_threads'
 test-stdio-pipe-redirect.js Error: Cannot find module 'worker_threads'
-test-stdout-close-unref.js Error: EINVAL: invalid argument, read
-test-stdout-pipeline-destroy.js 1
+test-stream-add-abort-signal.js Error: Cannot find module 'internal/streams/add-abort-signal'
+test-stream-base-prototype-accessors-enumerability.js Error: Cannot find module 'internal/test/binding'
+test-stream-consumers.js Error: Cannot find module 'stream/consumers'
+test-stream-destroy.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-duplex-from.js Error: Cannot find module 'stream/web'
+test-stream-duplex.js Error: Cannot find module 'stream/web'
+test-stream-finished-async-local-storage.js Error: Cannot find module 'async_hooks'
+test-stream-finished-bindAsyncResource-path.js Error: Cannot find module 'async_hooks'
+test-stream-finished-default-path.js Error: Cannot find module 'internal/async_context_frame'
+test-stream-finished.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-iter-broadcast-backpressure.js Error: Cannot find module 'stream/iter'
+test-stream-iter-broadcast-basic.js Error: Cannot find module 'stream/iter'
+test-stream-iter-broadcast-coverage.js Error: Cannot find module 'stream/iter'
+test-stream-iter-broadcast-from.js Error: Cannot find module 'stream/iter'
+test-stream-iter-broadcast-waiter-cleanup.js Error: Cannot find module 'stream/iter'
+test-stream-iter-consumers-bytes.js Error: Cannot find module 'stream/iter'
+test-stream-iter-consumers-merge.js Error: Cannot find module 'stream/iter'
+test-stream-iter-consumers-tap.js Error: Cannot find module 'stream/iter'
+test-stream-iter-consumers-text.js Error: Cannot find module 'stream/iter'
+test-stream-iter-cross-realm.js Error: Cannot find module 'vm'
+test-stream-iter-disabled.js TypeError: not a function
+test-stream-iter-duplex.js Error: Cannot find module 'stream/iter'
+test-stream-iter-factory-signal.js Error: Cannot find module 'stream/iter'
+test-stream-iter-from-async.js Error: Cannot find module 'stream/iter'
+test-stream-iter-from-coverage.js Error: Cannot find module 'stream/iter'
+test-stream-iter-from-sync.js Error: Cannot find module 'stream/iter'
+test-stream-iter-from-writable-cache-options.js Error: Cannot find module 'stream/iter'
+test-stream-iter-from-writable-lifecycle.js Error: Cannot find module 'stream/iter'
+test-stream-iter-namespace.js Error: Cannot find module 'stream/iter'
+test-stream-iter-pipeto-edge.js Error: Cannot find module 'stream/iter'
+test-stream-iter-pipeto-signal.js Error: Cannot find module 'stream/iter'
+test-stream-iter-pipeto-writev.js Error: Cannot find module 'stream/iter'
+test-stream-iter-pipeto.js Error: Cannot find module 'stream/iter'
+test-stream-iter-property-access.js Error: Cannot find module 'stream/iter'
+test-stream-iter-pull-async.js Error: Cannot find module 'stream/iter'
+test-stream-iter-pull-sync.js Error: Cannot find module 'stream/iter'
+test-stream-iter-push-backpressure.js Error: Cannot find module 'stream/iter'
+test-stream-iter-push-basic.js Error: Cannot find module 'stream/iter'
+test-stream-iter-push-writer.js Error: Cannot find module 'stream/iter'
+test-stream-iter-readable-interop-disabled.js TypeError: not a function
+test-stream-iter-readable-interop.js Error: Cannot find module 'stream/iter'
+test-stream-iter-reason-propagation.js Error: Cannot find module 'stream/iter'
+test-stream-iter-resizable-buffers.js Error: Cannot find module 'stream/iter'
+test-stream-iter-share-async.js Error: Cannot find module 'stream/iter'
+test-stream-iter-share-coverage.js Error: Cannot find module 'stream/iter'
+test-stream-iter-share-from.js Error: Cannot find module 'stream/iter'
+test-stream-iter-share-sync.js Error: Cannot find module 'stream/iter'
+test-stream-iter-sharedarraybuffer.js Error: Cannot find module 'stream/iter'
+test-stream-iter-to-readable.js Error: Cannot find module 'stream/iter'
+test-stream-iter-transform-buffering.js Error: Cannot find module 'zlib': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-iter-transform-compat.js Error: Cannot find module 'zlib': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-iter-transform-coverage.js Error: Cannot find module 'stream/iter'
+test-stream-iter-transform-errors.js Error: Cannot find module 'stream/iter'
+test-stream-iter-transform-output.js Error: Cannot find module 'stream/iter'
+test-stream-iter-transform-params.js Error: Cannot find module 'stream/iter'
+test-stream-iter-transform-roundtrip.js Error: Cannot find module 'stream/iter'
+test-stream-iter-transform-sync.js Error: Cannot find module 'stream/iter'
+test-stream-iter-validation.js Error: Cannot find module 'stream/iter'
+test-stream-iter-webidl.js Error: Cannot find module 'stream/iter'
+test-stream-iter-writable-from.js Error: Cannot find module 'stream/iter'
+test-stream-iter-writable-interop.js Error: Cannot find module 'stream/iter'
+test-stream-iter-writer-reentrancy.js Error: Cannot find module 'stream/iter'
+test-stream-pipeline.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-preprocess.js Error: Cannot find module 'readline'
+test-stream-readable-async-iterators.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-readable-compose.js Error: boom
+test-stream-readable-from-web-termination.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
+test-stream-readable-strategy-option.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
+test-stream-readable-to-web-byob.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
+test-stream-readable-to-web-termination-byob.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
+test-stream-readable-to-web-termination.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
+test-stream-toWeb-allows-server-response.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
+test-stream-typedarray.js TypeError: not a function
+test-stream-wrap-drain.js Error: Cannot find module 'internal/js_stream_socket'
+test-stream-wrap-encoding.js Error: Cannot find module 'internal/js_stream_socket'
+test-stream-wrap.js Error: Cannot find module 'internal/test/binding'
+test-stream-writable-samecb-singletick.js Error: Cannot find module 'async_hooks'
+test-stream2-httpclient-response-end.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.

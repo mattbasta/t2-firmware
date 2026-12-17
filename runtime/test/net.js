@@ -514,7 +514,90 @@ async function largeTransfer() {
     await serverClosed;
 }
 
+// net.Socket and net.Server predate classes, and are inherited from that way —
+// http.Server among them.
+async function constructors() {
+    const util = require('util');
+
+    function Legacy(options) {
+        net.Socket.call(this, options);
+        this.mine = true;
+    }
+
+    util.inherits(Legacy, net.Socket);
+
+    const legacy = new Legacy();
+
+    eq(legacy instanceof net.Socket && legacy.mine, true, 'net.Socket.call(this) with util.inherits');
+    eq(typeof legacy._writableState, 'object', 'the ES5 subclass is an initialised stream');
+    eq(net.Socket() instanceof net.Socket, true, 'net.Socket() without new');
+    eq(new (class extends net.Socket {})() instanceof net.Socket, true, 'class extends net.Socket');
+
+    function LegacyServer() {
+        net.Server.call(this, conn => conn.end('legacy'));
+    }
+
+    util.inherits(LegacyServer, net.Server);
+
+    const server = new LegacyServer();
+
+    server.listen('0');
+    await once(server, 'listening');
+    eq(server.address().port > 0, true, 'a numeric string is a port, not a path');
+
+    const client = net.connect(String(server.address().port), '127.0.0.1');
+    const chunks = [];
+
+    client.on('data', chunk => chunks.push(chunk));
+
+    const hadError = await once(client, 'close');
+
+    eq(Buffer.concat(chunks).toString(), 'legacy', 'an ES5-inherited server accepts');
+    eq(hadError, false, "'close' says whether there was an error");
+    eq(client.writable, false, 'a destroyed socket is not writable');
+    server.close();
+    await once(server, 'close');
+}
+
+async function destroySoonAfterFinish() {
+    const server = net.createServer({ allowHalfOpen: true }, conn => {
+        conn.end('bye', () => {
+            conn.destroySoon();
+            setImmediate(() => {
+                eq(conn.destroyed, true, 'destroySoon() after the last write has gone still destroys');
+                server.close();
+            });
+        });
+    });
+
+    server.listen(0);
+    await once(server, 'listening');
+
+    const client = net.connect({ port: server.address().port, host: '127.0.0.1', noDelay: true });
+
+    client.setKeepAlive(true, 1000);
+    client.resume();
+    await once(server, 'close');
+}
+
+async function timeouts() {
+    const socket = new net.Socket();
+    let fired = 0;
+    const listener = () => fired++;
+
+    socket.setTimeout(20, listener);
+    eq(socket.timeout, 20, 'socket.timeout');
+    socket.setTimeout(0, listener);
+    eq(socket.listenerCount('timeout'), 0, 'setTimeout(0, fn) removes the listener');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    eq(fired, 0, 'and disarms the timer');
+    socket.destroy();
+}
+
 async function main() {
+    await constructors();
+    await destroySoonAfterFinish();
+    await timeouts();
     await unixSocketRoundTrip();
     await tcpRoundTrip();
     await hostnameResolution();

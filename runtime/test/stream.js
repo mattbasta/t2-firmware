@@ -1,4 +1,4 @@
-// stream conformance — the ported readable-stream plus Node's legacy base.
+// stream conformance.
 
 const stream = require('stream');
 const { Readable, Writable, Duplex, Transform, PassThrough, pipeline, finished } = stream;
@@ -186,6 +186,38 @@ async function main() {
     destroyed.destroy(new Error('boom'));
     await new Promise(resolve => setTimeout(resolve, 0));
     eq(destroyError && destroyError.message, 'boom', 'destroy(err) emits error');
+
+    // The state getters, the iterator helpers and the ES5 spelling.
+    eq(destroyed.destroyed && destroyed.closed, true, 'destroyed and closed');
+    eq(destroyed.errored && destroyed.errored.message, 'boom', 'errored');
+
+    const ended = sink([]);
+
+    ended.end('x');
+    eq(ended.writableEnded, true, 'writableEnded');
+    await stream.promises.finished(ended);
+    eq(ended.writableFinished, true, 'writableFinished');
+    eq(await Readable.from([1, 2, 3]).map(n => n * 2).toArray(), '2,4,6', 'Readable.map().toArray()');
+
+    function Upper() {
+        Transform.call(this);
+    }
+
+    require('util').inherits(Upper, Transform);
+    Upper.prototype._transform = (chunk, encoding, callback) => callback(null, String(chunk).toUpperCase());
+
+    const shouting = new Upper();
+
+    shouting.end('legacy');
+    eq(String((await shouting.toArray())[0]), 'LEGACY', 'Transform.call(this) with util.inherits');
+
+    // A write to a pipe nobody reads fails, and has to say so.
+    const broken = require('child_process').spawnSync('sh', ['-c', `"${process.execPath}" -e "${[
+        "process.stdout.on('error', e => { process.stderr.write(e.code); process.exit(0) });",
+        "(function w() { process.stdout.write('x'.repeat(4096)); setImmediate(w) })()"
+    ].join('')}" | true`], { timeout: 60000 });
+
+    eq(broken.stderr.toString(), 'EPIPE', "a failed stdout write is an 'error' event");
 
     console.log(fail === 0 ? 'STREAM: all pass' : `STREAM: ${fail} FAILURES`);
     process.exitCode = fail === 0 ? 0 : 1;

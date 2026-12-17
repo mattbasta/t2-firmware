@@ -175,6 +175,8 @@ function expectsError(validator, exact) {
         assert.throws(() => {
             throw error;
         }, validator);
+
+        return true;
     }, exact);
 }
 
@@ -286,6 +288,10 @@ function getArrayBufferViews(buf) {
     return views;
 }
 
+function getBufferSources(buf) {
+    return [...getArrayBufferViews(buf), new Uint8Array(buf).buffer];
+}
+
 // A shell command with its interpolated values passed through the environment
 // rather than spliced into the string, so paths with spaces or quotes survive.
 // Returns [command, { env }], spread into exec().
@@ -315,6 +321,7 @@ module.exports = {
     expectWarning,
     invalidArgTypeHelper,
     getArrayBufferViews,
+    getBufferSources,
     runWithInvalidFD,
     platformTimeout,
     printSkipMessage,

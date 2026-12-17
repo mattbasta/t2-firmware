@@ -1,8 +1,8 @@
-// Provenance: readable-stream v3.6.2 (lib/_stream_passthrough.js)
-//   https://github.com/nodejs/readable-stream @ v3.6.2
+// Provenance: Node.js v26.13.1 (lib/internal/streams/passthrough.js)
+//   https://github.com/nodejs/node @ v26.13.1
 //   License: MIT (Joyent, Inc. and other Node contributors).
-//   Harvested 2026-09-08.
-//   Local modifications: inherits -> util.inherits, util-deprecate -> util.deprecate, string_decoder/ -> string_decoder.
+//   Harvested 2026-12-16.
+//   Local modifications: none.
 //
 // After harvest this is first-party code (runtime/DEPENDENCIES.md, tier 2).
 
@@ -33,13 +33,23 @@
 
 'use strict';
 
+const {
+  ObjectSetPrototypeOf,
+} = primordials;
+
 module.exports = PassThrough;
-var Transform = require('./_stream_transform');
-require('util').inherits(PassThrough, Transform);
+
+const Transform = require('internal/streams/transform');
+ObjectSetPrototypeOf(PassThrough.prototype, Transform.prototype);
+ObjectSetPrototypeOf(PassThrough, Transform);
+
 function PassThrough(options) {
-  if (!(this instanceof PassThrough)) return new PassThrough(options);
+  if (!(this instanceof PassThrough))
+    return new PassThrough(options);
+
   Transform.call(this, options);
 }
-PassThrough.prototype._transform = function (chunk, encoding, cb) {
+
+PassThrough.prototype._transform = function(chunk, encoding, cb) {
   cb(null, chunk);
 };
