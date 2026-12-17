@@ -201,6 +201,7 @@ module.exports = {
     URLSearchParams,
     fileURLToPath,
     pathToFileURL,
+    urlToHttpOptions: url => require('internal/url').urlToHttpOptions(url),
     domainToASCII: domain => {
         try {
             return new URL(`http://${domain}`).hostname;

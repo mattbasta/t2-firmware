@@ -78,7 +78,6 @@ test-console-no-swallow-stack-overflow.js AssertionError: Missing expected excep
 test-console-table.js AssertionError: Missing expected exception.
 test-console-tty-colors-per-stream.js AssertionError: 'Hello 42\n' strictEqual 'Hello [33m42[39m\n'
 test-console-tty-colors.js AssertionError: Missing expected exception.
-test-event-emitter-emit-context.js Error: foo
 test-event-emitter-no-error-provided-to-error-event.js Error: Cannot find module 'domain'
 test-events-customevent.js Error: Cannot find module 'internal/event_target'
 test-events-getmaxlisteners.js TypeError: The "emitter" argument must be an instance of EventEmitter or EventTarget. Received an instance of EventTarget
@@ -92,7 +91,6 @@ test-fs-append-file-sync.js { TypeError: The "buffer" argument must be of type B
 test-fs-append-file.js Mismatched <anonymous> function calls. Expected exactly 1, actual 0.
 test-fs-assert-encoding-error.js { AssertionError: Missing expected exception.
 test-fs-buffer.js { TypeError: The "path" argument must be of type string, Buffer, or URL. Received boolean
-test-fs-buffertype-writesync.js { TypeError: The "buffer" argument must be of type Buffer, TypedArray, or DataView. Received boolean
 test-fs-chmod-mask.js { AssertionError: 25 strictEqual 511
 test-fs-chmod.js { Error: fs.lchmod is not implemented by this runtime: changing the mode of a symlink is a BSD extension; Linux has no lchmod(2), and Node throws here too on this platform. See runtime/docs/omissions.
 test-fs-close.js { AssertionError: [ null, undefined ] deepStrictEqual [ null ]
@@ -131,14 +129,13 @@ test-fs-promises-file-handle-pullsync.js { Error: Cannot find module 'stream/ite
 test-fs-promises-file-handle-read-worker.js { Error: Cannot find module 'worker_threads'
 test-fs-promises-file-handle-readFile.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-file-handle-stream.js { Error: Cannot find module 'stream/consumers'
-test-fs-promises-file-handle-sync.js AssertionError: Missing expected rejection.
 test-fs-promises-file-handle-write.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-file-handle-writeFile.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-file-handle-writer.js { Error: Cannot find module 'stream/iter'
 test-fs-promises-mkdtempDisposable.js { Error: Cannot find module 'worker_threads'
 test-fs-promises-readfile-buffer-option.js { Error: Cannot find module 'internal/test/binding'
 test-fs-promises-readfile.js { Error: Cannot find module 'internal/test/binding'
-test-fs-promises-watch-iterator.js Error: fs.promises.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none. 
+test-fs-promises-watch-iterator.js Error: fs.promises.watch is not implemented by this runtime: nothing on this device watches files, and FSWatcher semantics are platform-specific enough that a half-built one would be worse than none.
 test-fs-promises-watch.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-write-optional-params.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-promises-writefile.js Mismatched noop function calls. Expected exactly 1, actual 0.
@@ -270,6 +267,38 @@ test-fs-writefile-with-fd.js TypeError: cannot read property 'name' of null
 test-fs-writev-promises.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-fs-writev-sync.js TypeError: value is not iterable
 test-fs-writev.js { AssertionError: false == true
+test-http-agent-abort-controller.js AssertionError: 0 strictEqual 1
+test-http-agent-domain-reused-gc.js Error: Cannot find module 'async_hooks'
+test-http-agent-reuse-drained-socket-only.js TypeError: cannot read property 'getReport' of undefined
+test-http-agent-uninitialized-with-handle.js TypeError: not a function
+test-http-autoselectfamily.js Error: Cannot find module 'dgram': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
+test-http-client-abort-destroy.js AssertionError: 0 strictEqual 1
+test-http-client-highwatermark.js Error: Cannot find module 'internal/streams/state'
+test-http-client-immediate-error.js Error: Cannot find module 'internal/test/binding'
+test-http-client-leaky-with-double-response.js TypeError: The "callback" argument must be of type function. Received undefined
+test-http-client-response-domain.js Error: Cannot find module 'domain'
+test-http-client-timeout-on-connect.js Error: Cannot find module 'internal/timers'
+test-http-correct-hostname.js Error: Cannot find module 'internal/http'
+test-http-keep-alive-timeout-race-condition.js TypeError: cannot block in this thread
+test-http-localaddress.js Error: Cannot find module 'internal/test/binding'
+test-http-max-http-headers.js Error: Cannot find module 'internal/options'
+test-http-outgoing-renderHeaders.js Error: Cannot find module 'internal/http'
+test-http-parser-bad-ref.js TypeError: not a function
+test-http-parser-cached-callbacks.js TypeError: not a function
+test-http-parser-lazy-loaded.js Error: Cannot find module 'internal/test/binding'
+test-http-parser-timeout-reset.js Error: Cannot find module 'internal/test/binding'
+test-http-pause-no-dump.js AssertionError: false == true
+test-http-perf_hooks.js Error: Cannot find module 'perf_hooks'
+test-http-request-lookup-error-catchable.js TypeError: not a function
+test-http-response-setheaders.js AssertionError: 1 strictEqual 2
+test-http-server-connections-checking-leak.js Error: Cannot find module 'async_hooks'
+test-http-server-drop-connections-in-cluster.js Error: Cannot find module 'cluster'
+test-http-server-keepalive-req-gc.js Error: Cannot find module 'async_hooks'
+test-http-server-options-highwatermark.js Error: Cannot find module 'internal/streams/state'
+test-http-server-stale-close.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
+test-http-uncaught-from-request-callback.js Error: Cannot find module 'async_hooks'
+test-http-websocket-mask-fast.js SyntaxError: unexpected token in expression: '%'
+test-http-websocket-mask-immutable.js AssertionError: Missing expected exception.
 test-net-autoselectfamily-attempt-timeout-cli-option.js TypeError: not a function
 test-net-autoselectfamily-attempt-timeout-default-value.js TypeError: not a function
 test-net-autoselectfamily-default.js TypeError: not a function
@@ -278,7 +307,6 @@ test-net-better-error-messages-path.js { AssertionError: Missing expected except
 test-net-blocklist.js TypeError: not a function
 test-net-boundsocket-transfer-worker.js { Error: Cannot find module 'worker_threads'
 test-net-boundsocket.js TypeError: not a function
-test-net-bytes-written-large.js { AssertionError: 0 strictEqual 10000000
 test-net-child-process-connect-reset.js Error: child_process 'ipc' stdio is not implemented by this runtime: there is no IPC channel in this runtime; fork() is omitted for the same reason. See runtime/docs/omissions.md.
 test-net-connect-abort-controller.js Mismatched <anonymous> function calls. Expected at least 1, actual 0.
 test-net-connect-buffer.js { AssertionError: undefined strictEqual true
@@ -291,9 +319,7 @@ test-net-connect-options-invalid.js { AssertionError: Missing expected exception
 test-net-connect-options-port.js RangeError: Port should be >= 0 and < 65536. Received type boolean (true).
 test-net-connect-paused-connection.js TypeError: not a function
 test-net-connect-reset-after-destroy.js TypeError: not a function
-test-net-connect-reset-before-connected.js TypeError: not a function
 test-net-connect-reset-until-connected.js TypeError: not a function
-test-net-connect-reset.js TypeError: not a function
 test-net-end-close.js { Error: Cannot find module 'internal/test/binding'
 test-net-isip.js { AssertionError: 0 strictEqual 6
 test-net-isipv6.js { AssertionError: false strictEqual true
@@ -325,16 +351,13 @@ test-net-server-listen-options-signal.js { AssertionError: Missing expected exce
 test-net-server-listen-options.js { AssertionError: Missing expected exception.
 test-net-server-listen-path.js { AssertionError: 0 notStrictEqual 0
 test-net-server-nodelay.js { AssertionError: function should not have been called at    at apply (native)
-test-net-server-reset.js TypeError: not a function
 test-net-server-transfer-worker.js { Error: Cannot find module 'worker_threads'
-test-net-socket-byteswritten.js { AssertionError: 0 strictEqual 7
 test-net-socket-connect-invalid-autoselectfamily.js { AssertionError: Missing expected exception.
 test-net-socket-connect-invalid-autoselectfamilyattempttimeout.js { AssertionError: Missing expected exception.
 test-net-socket-connecting.js { AssertionError: undefined strictEqual true
 test-net-socket-constructor.js { Error: Cannot find module 'cluster'
 test-net-socket-ready-without-cb.js { Error: EINVAL: invalid argument, bind
 test-net-socket-reset-send.js TypeError: not a function
-test-net-socket-reset-twice.js TypeError: not a function
 test-net-socket-setnodelay.js TypeError: not a function
 test-net-socket-tos.js TypeError: not a function
 test-net-socket-transfer-worker-http.js { Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
@@ -348,7 +371,6 @@ test-os-checked-function.js { Error: Cannot find module 'internal/test/binding'
 test-os-constants-signals.js { Error: Cannot find module 'node:test'
 test-os-fast.js { Error: Cannot find module 'internal/test/binding'
 test-os-process-priority.js { TypeError: The "pid" argument must be of type number. Received null
-test-os-userinfo-handles-getter-errors.js { AssertionError: userInfo crashes
 test-process-abort.js Error: Cannot find module 'worker_threads'
 test-process-available-memory.js TypeError: not a function
 test-process-beforeexit-throw-exit.js Error: Cannot find module 'worker_threads'
@@ -430,7 +452,6 @@ test-stdio-pipe-redirect.js Error: Cannot find module 'worker_threads'
 test-stream-add-abort-signal.js Error: Cannot find module 'internal/streams/add-abort-signal'
 test-stream-base-prototype-accessors-enumerability.js Error: Cannot find module 'internal/test/binding'
 test-stream-consumers.js Error: Cannot find module 'stream/consumers'
-test-stream-destroy.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
 test-stream-duplex-from.js Error: Cannot find module 'stream/web'
 test-stream-duplex.js Error: Cannot find module 'stream/web'
 test-stream-finished-async-local-storage.js Error: Cannot find module 'async_hooks'
@@ -489,7 +510,6 @@ test-stream-iter-webidl.js Error: Cannot find module 'stream/iter'
 test-stream-iter-writable-from.js Error: Cannot find module 'stream/iter'
 test-stream-iter-writable-interop.js Error: Cannot find module 'stream/iter'
 test-stream-iter-writer-reentrancy.js Error: Cannot find module 'stream/iter'
-test-stream-pipeline.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
 test-stream-preprocess.js Error: Cannot find module 'readline'
 test-stream-readable-async-iterators.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
 test-stream-readable-compose.js Error: boom
@@ -499,9 +519,7 @@ test-stream-readable-to-web-byob.js Error: stream.Readable.toWeb is not implemen
 test-stream-readable-to-web-termination-byob.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
 test-stream-readable-to-web-termination.js Error: stream.Readable.toWeb is not implemented by this runtime: converting between Node streams and web streams has not been built. See runtime/docs/omissions.md.
 test-stream-toWeb-allows-server-response.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.
-test-stream-typedarray.js TypeError: not a function
 test-stream-wrap-drain.js Error: Cannot find module 'internal/js_stream_socket'
 test-stream-wrap-encoding.js Error: Cannot find module 'internal/js_stream_socket'
 test-stream-wrap.js Error: Cannot find module 'internal/test/binding'
 test-stream-writable-samecb-singletick.js Error: Cannot find module 'async_hooks'
-test-stream2-httpclient-response-end.js Error: Cannot find module 'http': it is a core module this runtime has not implemented yet — planned for Phase 3. See the strategy document.

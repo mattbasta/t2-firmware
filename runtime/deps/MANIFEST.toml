@@ -88,8 +88,9 @@ intake = "in-tree"
 path = "runtime/deps/llhttp"
 upstream = "https://github.com/nodejs/llhttp"
 spdx = "MIT"
-status = "pending"             # vendored when node:http work starts (strategy Phase 3)
-notes = "Canonical Node HTTP parser. Vendor the RELEASE TARBALL's generated C only; the TypeScript generator never runs in our build. Run with lenient flags for era compatibility."
+status = "active"
+version = "9.4.4"
+notes = "Canonical Node HTTP parser, under node:http (src/http.c). The generated C only; the TypeScript generator never runs in our build. Taken from deps/llhttp in the Node v26.13.1 release tarball (sha256 60c6cdf11c3e9d5932fccd0eafae77f1152661584e129047684cb8646f228d3e) so the parser is the one Node's own tests pass with. Unmodified; sha256: include/llhttp.h 52a7011f979b31f761403c1a333bf7fc26dc70f5745d8488eed1609c92097100, src/api.c 0f8590206fe2f264db2825401b5fb856b979ee1363dc88b06f36dc9577afb941, src/http.c a1f2b23168f8e9b5bfa464c89027d3ca259fc649ae3d7e72bfff997d1aeb5d72, src/llhttp.c f3ef756529b7444630717fa5540d4a1c9a1256874bda823c49c5a99c37f89429. Lenient parsing is on by default, for era compatibility: runtime/docs/omissions.md."
 
 # ── Tier 1 — batteries ───────────────────────────────────────────────────────
 
@@ -162,13 +163,17 @@ spdx = "MIT"
 status = "active"
 version = "v26.13.1"
 harvest_paths = [
+  "runtime/js/node/_http_*.js",
   "runtime/js/node/events.js",
+  "runtime/js/node/http.js",
   "runtime/js/node/stream.js",
   "runtime/js/node/stream/promises.js",
   "runtime/js/node/internal/assert.js",
   "runtime/js/node/internal/errors.js",
   "runtime/js/node/internal/events/symbols.js",
   "runtime/js/node/internal/fixed_queue.js",
+  "runtime/js/node/internal/freelist.js",
+  "runtime/js/node/internal/http.js",
   "runtime/js/node/internal/streams/*.js",
   "runtime/js/node/internal/validators.js",
 ]

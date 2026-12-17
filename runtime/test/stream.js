@@ -219,6 +219,20 @@ async function main() {
 
     eq(broken.stderr.toString(), 'EPIPE', "a failed stdout write is an 'error' event");
 
+    // The same through console.log alone, which does not build the stream until
+    // it has to. Once ran for ever.
+    for (const touch of ['', 'process.stdout;']) {
+        const looped = require('child_process').spawnSync('sh', ['-c', `"${process.execPath}" -e "${[
+            touch,
+            "process.on('exit', code => process.stderr.write('code=' + code));",
+            "setTimeout(() => process.exit(9), 5000);",
+            "setInterval(() => console.log('x'), 1);"
+        ].join('')}" | true`]);
+
+        eq(/code=\d+/.exec(looped.stderr.toString())[0], 'code=1',
+            `console.log to a closed pipe ends the program${touch && ' (stream in use)'}`);
+    }
+
     console.log(fail === 0 ? 'STREAM: all pass' : `STREAM: ${fail} FAILURES`);
     process.exitCode = fail === 0 ? 0 : 1;
 }

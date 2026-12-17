@@ -59,7 +59,8 @@ And two things that are command-line rather than API:
 
 - **No REPL.** `node` with no script, on a terminal, prints usage. With a
   script on standard input (`echo '…' | node`, or `node -`) it runs it.
-- **Almost no flags.** `-e`, `-p`, `-v`, `-h` and `-`. Node's own flags
+- **Almost no flags.** `-e`, `-p`, `-v`, `-h`, `-`, `--insecure-http-parser`
+  (and `--no-`) and `--max-http-header-size=`. Node's other flags
   (`--no-deprecation`, `--require`, `--inspect` and the rest) are rejected as
   bad options rather than silently ignored; the first two have in-program
   equivalents (`process.noDeprecation`, a `require` at the top).
@@ -115,6 +116,31 @@ do not do here is what the rest of the runtime lacks:
   or `AbortController.abort()` itself. Node does not, so a promise callback can
   run here in the middle of the function that called `abort()`. It is a defect,
   not a decision: the fix belongs in the txiki fork.
+
+## HTTP
+
+`node:http` is Node 26.13.1's own JavaScript over the same parser Node uses,
+llhttp 9.4.4. Three things differ on purpose, all for the sake of code and
+devices from the board's era:
+
+- **Parsing is lenient by default.** Node's is strict. Bare newlines, an odd
+  HTTP version, control characters in a header value and conflicting
+  `Content-Length` and `Transfer-Encoding` are let through, because small servers
+  and old devices send them. What it gives up is protection against request
+  smuggling, which needs a proxy in front of the board that reads such a request
+  differently. A server that sits behind one should be strict:
+  `http.createServer({ insecureHTTPParser: false })`, or
+  `node --no-insecure-http-parser` for the whole program. The client takes the
+  same option.
+- **`res._headers` and `res._headerNames`** can be read and assigned. Node
+  removed them in v24; middleware from before `getHeaders()` depends on them.
+- **`res.writeHeader`** is still an alias of `writeHead`.
+
+Missing: `perf_hooks` timings, `diagnostics_channel` and trace events (publishing
+goes nowhere), `net.BlockList`, and cluster's shared listening sockets.
+`http.setGlobalProxyFromEnv` is untried. The `Headers` global is txiki's and
+joins repeated `Set-Cookie` values into one, so `res.setHeaders(headers)` sends
+one where Node sends several; `res.setHeader('Set-Cookie', [...])` is right.
 
 ## A note on build variants
 

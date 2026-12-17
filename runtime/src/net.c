@@ -31,6 +31,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <uv.h>
@@ -899,6 +900,53 @@ static JSValue t2_handle_unref(JSContext *ctx, JSValue this_val, int argc, JSVal
     return JS_UNDEFINED;
 }
 
+/* closeReset(callback) -> as close(), but the peer gets a RST. Only TCP has one;
+ * anything else, or a TCP handle libuv will not reset, is closed plainly. */
+static JSValue t2_handle_close_reset(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    t2_handle_t *s = t2_handle_of(ctx, this_val);
+
+    if (!s) {
+        return JS_EXCEPTION;
+    }
+
+    if (s->type == T2_HANDLE_TCP && !uv_is_closing(&s->h.handle)) {
+        JSValue on_close = s->on_close;
+
+        s->on_close = JS_DupValue(ctx, argv[0]);
+
+        if (uv_tcp_close_reset(&s->h.tcp, t2_handle_close_cb) == 0) {
+            JS_FreeValue(ctx, on_close);
+
+            return JS_UNDEFINED;
+        }
+
+        JS_FreeValue(ctx, s->on_close);
+        s->on_close = on_close;
+    }
+
+    return t2_handle_close(ctx, this_val, argc, argv);
+}
+
+/* hasPendingRead() -> whether there is something to read, the end included,
+ * that the loop has not got to yet. */
+static JSValue t2_handle_has_pending_read(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    t2_handle_t *s = t2_handle_of(ctx, this_val);
+
+    if (!s) {
+        return JS_EXCEPTION;
+    }
+
+    uv_os_fd_t fd;
+
+    if (uv_fileno(&s->h.handle, &fd) != 0) {
+        return JS_FALSE;
+    }
+
+    struct pollfd p = { .fd = (int) (intptr_t) fd, .events = POLLIN };
+
+    return JS_NewBool(ctx, poll(&p, 1, 0) > 0);
+}
+
 static JSValue t2_handle_fileno(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     t2_handle_t *s = t2_handle_of(ctx, this_val);
 
@@ -1140,6 +1188,8 @@ static const JSCFunctionListEntry t2_handle_proto[] = {
     JS_CFUNC_DEF("write", 2, t2_handle_write),
     JS_CFUNC_DEF("shutdown", 1, t2_handle_shutdown),
     JS_CFUNC_DEF("close", 1, t2_handle_close),
+    JS_CFUNC_DEF("closeReset", 1, t2_handle_close_reset),
+    JS_CFUNC_DEF("hasPendingRead", 0, t2_handle_has_pending_read),
     JS_CFUNC_DEF("ref", 0, t2_handle_ref),
     JS_CFUNC_DEF("unref", 0, t2_handle_unref),
     JS_CFUNC_DEF("fileno", 0, t2_handle_fileno),

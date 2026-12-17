@@ -59,6 +59,9 @@ void t2_register_process(JSContext *ctx, JSValue natives);
 /* Machine and system queries behind node:os. See runtime/src/os.c. */
 void t2_register_os(JSContext *ctx, JSValue natives);
 
+/* llhttp, behind node:http. See runtime/src/http.c. */
+void t2_register_http(JSContext *ctx, JSValue natives);
+
 /* Reports an exception that escaped a callback invoked from inside a libuv
  * callback, where there is nowhere to throw it. */
 void t2_report_exception(JSContext *ctx, const char *where);

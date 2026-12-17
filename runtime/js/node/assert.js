@@ -298,7 +298,9 @@ function expectedMatches(err, expected) {
 
     if (typeof expected === 'object' && expected !== null) {
         return Object.keys(expected).every(key =>
-            deepEqualInternal(err[key], expected[key], true, []));
+            (expected[key] instanceof RegExp && typeof err[key] === 'string'
+                ? expected[key].test(err[key])
+                : deepEqualInternal(err[key], expected[key], true, [])));
     }
 
     return false;

@@ -45,6 +45,45 @@ are constructor functions. Node's own tests, before and after:
 Of the stream tests that still fail, about sixty want `stream/iter`, which is
 experimental, and most of the rest want modules this phase adds.
 
-It costs something. On the board, `require('net')` takes about 53 ms where it
-took 18, and 370 KB more memory. Revisit once `http` is in and the whole of it
-can be measured together.
+It costs something. On the board, `require('net')` takes about 56 ms where it
+took 18, and 370 KB more memory.
+
+## 3. `http`
+
+The parser is in C (`src/http.c`) and knows nothing of Node: it takes bytes,
+reports spans and header lists through numbered callbacks, and enforces the
+limits. `js/node/internal/http_parser.js` turns that into the `HTTPParser` the
+harvested `_http_*.js` files expect. Five of those needed small edits,
+each noted in its header. The behavior that differs on purpose is in
+[omissions.md](omissions.md#http).
+
+Of Node's 415 `http` tests 376 pass and 7 skip themselves. The other 32 want
+modules that do not exist here, V8 internals, or `EventTarget` introspection; each
+is listed with its reason in `test/node-suite/expected-failures.txt`. They found
+real bugs outside `http` as well:
+
+- Ticks and promise jobs queued by a network callback ran after `setImmediate`
+  callbacks, where Node always runs them first.
+- `console.log` to a pipe whose reader had gone carried on for ever, so
+  `node script.js | head` never ended.
+- `socket.resetAndDestroy()` and a live `socket.bytesWritten` were missing.
+
+Measured on the board, against the Node it replaces:
+
+| | Node 4.2.1 | This runtime |
+| --- | --- | --- |
+| `require('http')` | 361 ms | 91 ms |
+| resident afterwards | 15.2 MB | 6.2 MB |
+| keep-alive round trips, client and server in one process | 104/s | 79/s |
+
+The last row is the cost of an interpreter where Node had a JIT. It is the one to
+improve if a real program turns out to need it.
+
+## 4. The test runner can no longer hurt the machine
+
+On 2026-12-17 (UTC) a process left behind by a run of Node's tests grew to 72 GB on the
+shared build machine and took it off the network until the kernel killed it. It
+came from a build made before section 2 was finished; which test started it was
+not established, and six runs of the current build did not reproduce it.
+`test/node-suite/run.py` now limits each process to 2 GB, kills whatever a test
+leaves running, and says which test it was.

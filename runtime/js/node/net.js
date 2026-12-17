@@ -138,6 +138,18 @@ function guard(fn) {
     };
 }
 
+// The same, for callbacks only ever entered from the loop, with none of the
+// user's code on the stack. Node runs ticks and promise jobs after each of
+// these, so one chunk's are done before the next chunk arrives.
+function guardFromLoop(fn) {
+    const guarded = guard(fn);
+
+    return function (...args) {
+        guarded(...args);
+        __native.afterCallback();
+    };
+}
+
 function toBuffer(chunk, encoding) {
     return typeof chunk === 'string' ? Buffer.from(chunk, encoding || 'utf8') : chunk;
 }
@@ -242,7 +254,7 @@ function Socket(options) {
 
     this.connecting = false;
     this.bytesRead = 0;
-    this.bytesWritten = 0;
+    this._bytesDispatched = 0;
     this.remoteAddress = undefined;
     this.remotePort = undefined;
     this.remoteFamily = undefined;
@@ -251,7 +263,10 @@ function Socket(options) {
     this.localFamily = undefined;
 
     this._timeoutHandle = null;
+    this._pendingBytes = 0;
     this._server = null;
+    this._onread = null;
+    this._resetting = false;
 
     // Asked for before there is a handle to apply them to, and kept.
     this._noDelay = opts.noDelay === true;
@@ -310,7 +325,7 @@ inherit(Socket, Duplex, class {
             this._reading = false;
             this._wantRead = false;
             this.bytesRead = 0;
-            this.bytesWritten = 0;
+            this._bytesDispatched = 0;
         }
 
         if (connectListener) {
@@ -467,7 +482,15 @@ inherit(Socket, Duplex, class {
 
         this._reading = true;
 
-        this._handle.startRead(guard((chunk, err) => {
+        this._handle.startRead(guardFromLoop((chunk, err) => {
+            // http.Agent, watching a connection nobody is using: anything that
+            // arrives on it now, the end included, means it cannot be reused.
+            if (this._onread) {
+                this._onread();
+
+                return;
+            }
+
             if (err) {
                 this.destroy(err);
 
@@ -541,8 +564,11 @@ inherit(Socket, Duplex, class {
                 new Error('Socket closed before the connection was established'),
                 { code: 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION' }));
 
+            this._pendingBytes = chunks.reduce((sum, { chunk, encoding }) =>
+                sum + (typeof chunk === 'string' ? Buffer.byteLength(chunk, encoding) : chunk.length), 0);
             this.once('close', closed);
             this.once('connect', () => {
+                this._pendingBytes = 0;
                 this.removeListener('close', closed);
                 this._writev(chunks, callback);
             });
@@ -569,13 +595,9 @@ inherit(Socket, Duplex, class {
         // inline, so there is only one completion path to get right here.
         try {
             this._handle.write(buffers, guard(err => {
-                if (err) {
-                    callback(err);
-                } else {
-                    this.bytesWritten += total;
-                    callback();
-                }
+                callback(err);
             }));
+            this._bytesDispatched += total;
         } catch (err) {
             callback(err);
         }
@@ -631,7 +653,9 @@ inherit(Socket, Duplex, class {
         this._handle = null;
         this._server = null;
 
-        if (handle) {
+        if (handle && this._resetting) {
+            handle.closeReset(guard(closed));
+        } else if (handle) {
             handle.close(guard(closed));
         } else {
             process.nextTick(closed);
@@ -647,6 +671,32 @@ inherit(Socket, Duplex, class {
     }
 
     // --- the rest ------------------------------------------------------------
+
+    // Close with a RST instead of a FIN: the peer sees ECONNRESET at once.
+    resetAndDestroy() {
+        if (this._handle && !this._handle.closeReset) {
+            throw Object.assign(new TypeError('This handle type cannot be sent'), {
+                code: 'ERR_INVALID_HANDLE_TYPE'
+            });
+        }
+
+        if (!this._handle && !this.connecting) {
+            this.destroy(Object.assign(new Error('Socket is closed'), { code: 'ERR_SOCKET_CLOSED' }));
+
+            return this;
+        }
+
+        this._resetting = true;
+
+        // Nothing to reset until there is a connection.
+        if (this.connecting) {
+            this.once('connect', () => this.destroy());
+        } else {
+            this.destroy();
+        }
+
+        return this;
+    }
 
     destroySoon() {
         if (this.writable) {
@@ -780,6 +830,23 @@ inherit(Socket, Duplex, class {
     }
 });
 
+// Everything written, including what is still waiting to go out.
+Object.defineProperty(Socket.prototype, 'bytesWritten', {
+    configurable: true,
+    enumerable: true,
+    get() {
+        let bytes = this._bytesDispatched;
+
+        // A write still in flight is in writableLength's count but has been
+        // dispatched, so it is the queue that has to be added up.
+        for (const { chunk, encoding } of this._writableState.getBuffer()) {
+            bytes += typeof chunk === 'string' ? Buffer.byteLength(chunk, encoding) : chunk.length;
+        }
+
+        return bytes + this._pendingBytes;
+    }
+});
+
 Object.defineProperty(Socket.prototype, 'pending', {
     configurable: true,
     get() {
@@ -835,7 +902,13 @@ function Server(options, connectionListener) {
         throw invalidArg('options', 'object', options);
     }
 
-    this._options = options ?? {};
+    options ??= {};
+    this.allowHalfOpen = options.allowHalfOpen === true;
+    this.pauseOnConnect = options.pauseOnConnect === true;
+    this.noDelay = Boolean(options.noDelay);
+    this.keepAlive = Boolean(options.keepAlive);
+    this.keepAliveInitialDelay = ~~(options.keepAliveInitialDelay / 1000);
+    this.highWaterMark = options.highWaterMark;
     this._handle = null;
     this._connections = 0;
     this._closed = false;
@@ -895,7 +968,7 @@ inherit(Server, EventEmitter, class {
                 const handle = kind === 'tcp' ? binding.tcp() : binding.pipe();
 
                 handle.open(options.fd);
-                handle.listen(backlog, guard(err => this._onConnection(err)));
+                handle.listen(backlog, guardFromLoop(err => this._onConnection(err)));
                 this._adoptHandle(handle);
             } catch (err) {
                 process.nextTick(() => this.emit('error', err));
@@ -918,7 +991,7 @@ inherit(Server, EventEmitter, class {
 
             try {
                 handle.bind(address, port ?? 0);
-                handle.listen(backlog, guard(err => this._onConnection(err)));
+                handle.listen(backlog, guardFromLoop(err => this._onConnection(err)));
                 this._adoptHandle(handle);
                 failure = undefined;
 
@@ -978,14 +1051,14 @@ inherit(Server, EventEmitter, class {
             return;
         }
 
-        const { allowHalfOpen, pauseOnConnect, noDelay, keepAlive, keepAliveInitialDelay, highWaterMark } = this._options;
+        const { allowHalfOpen, pauseOnConnect, noDelay, keepAlive, keepAliveInitialDelay, highWaterMark } = this;
         const socket = new Socket({
             handle,
             allowHalfOpen,
             noDelay,
             keepAlive,
-            keepAliveInitialDelay,
-            manualStart: pauseOnConnect === true,
+            keepAliveInitialDelay: keepAliveInitialDelay * 1000,
+            manualStart: pauseOnConnect,
             readableHighWaterMark: highWaterMark,
             writableHighWaterMark: highWaterMark
         });
@@ -1020,13 +1093,17 @@ inherit(Server, EventEmitter, class {
     }
 
     close(callback) {
-        if (callback) {
-            this.once('close', callback);
+        // Closing what is not open still emits 'close'; only the caller hears
+        // that there was nothing to do.
+        if (typeof callback === 'function') {
+            this.once('close', this._handle ? callback : () => callback(Object.assign(
+                new Error('Server is not running.'), { code: 'ERR_SERVER_NOT_RUNNING' })));
         }
 
         if (!this._handle) {
-            process.nextTick(() =>
-                this.emit('close', Object.assign(new Error('Server is not running'), { code: 'ERR_SERVER_NOT_RUNNING' })));
+            if (this._connections === 0) {
+                process.nextTick(() => this.emit('close'));
+            }
 
             return this;
         }

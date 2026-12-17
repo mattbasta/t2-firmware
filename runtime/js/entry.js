@@ -11,7 +11,7 @@ import nodePath from 'tjs:path';
 import { Buffer, SlowBuffer, kMaxLength } from './buffer.js';
 import { Module, coreModuleNames, defineCore, defineCoreAlias, defineLazyCore, definePending, globalPaths, makeRequire, runMain, setNative } from './module.js';
 import { createProcess, drainTicks, handleUncaught, rebaseProcess } from './process.js';
-import { installTimers } from './timers.js';
+import { afterCallback, installTimers } from './timers.js';
 
 const native = globalThis.__t2native;
 
@@ -33,6 +33,10 @@ Options:
   -p, --print SCRIPT    evaluate SCRIPT and print the result
   -v, --version         print version information
   -h, --help            print this message
+  --no-insecure-http-parser
+                        refuse HTTP that is malformed but understandable
+  --max-http-header-size=BYTES
+                        default 16384
 `;
 
 // Core modules that exist today. Everything else the era expects is registered
@@ -70,7 +74,7 @@ function registerCoreModules() {
             names: ['events', 'util', 'assert', 'querystring', 'string_decoder', 'url', 'stream'] },
         { phase: 'Phase 2', doc: 'runtime/docs/phase2-plan.md',
             names: ['fs', 'net', 'child_process', 'os', 'tty', 'dns', 'constants'] },
-        { phase: 'Phase 3', doc: 'the strategy document',
+        { phase: 'Phase 3', doc: 'runtime/docs/phase3-plan.md',
             names: ['http', 'https', 'crypto', 'zlib', 'dgram', 'tls'] }
     ];
 
@@ -203,7 +207,23 @@ function stdio(name) {
         },
 
         write(text) {
-            native.writeSync(fd, text);
+            try {
+                native.writeSync(fd, text);
+            } catch {
+                // What a failed write means is the stream's business: the first
+                // is swallowed and the next is an uncaught 'error', which is
+                // what stops `node forever.js | head`. So it takes over here,
+                // beginning with this line.
+                const stream = process[name];
+                const ignore = () => {};
+
+                stream.once('error', ignore);
+                stream.write(text, err => {
+                    if (!err) {
+                        stream.removeListener('error', ignore);
+                    }
+                });
+            }
         }
     };
 
@@ -373,8 +393,34 @@ function evalWithRequire(code, name = '[eval]') {
     globalThis.__filename = filename;
     globalThis.__dirname = dir;
 
+    // And every core module is a global there, loaded when it is first named, so
+    // `node -p 'os.arch()'` works.
+    for (const id of Module.builtinModules) {
+        if (!/^[a-z][a-z0-9_]*$/.test(id) || id in globalThis) {
+            continue;
+        }
+
+        const define = value => Object.defineProperty(globalThis, id, {
+            value, writable: true, configurable: true, enumerable: false
+        });
+
+        Object.defineProperty(globalThis, id, {
+            configurable: true,
+            enumerable: false,
+            get() {
+                define(internalRequire(id));
+
+                return globalThis[id];
+            },
+            set: define
+        });
+    }
+
     return native.evalScript(code, name);
 }
+
+// Node options given on the command line, by name; see internal/options.js.
+const cliOptions = {};
 
 function main() {
     const args = tjs.args.slice(1);
@@ -395,9 +441,12 @@ function main() {
         net: native.net,
         process: native.process,
         os: native.os,
+        http: native.http,
         constants: native.constants,
         handleUncaught,
         omitted,
+        afterCallback,
+        cliOptions,
         stdio,
         cwd: () => process.cwd()
     });
@@ -413,6 +462,22 @@ function main() {
     defineStdout('stdout', 1);
     defineStdout('stderr', 2);
     defineConsole();
+
+    // The few of Node's own options that mean something here. Everything else is
+    // refused below rather than ignored.
+    while (args.length > 0) {
+        const [option, value] = args[0].split('=');
+
+        if (option === '--insecure-http-parser' || option === '--no-insecure-http-parser') {
+            cliOptions['--insecure-http-parser'] = !option.startsWith('--no-');
+        } else if (option === '--max-http-header-size' && /^\d+$/.test(value)) {
+            cliOptions[option] = Number(value);
+        } else {
+            break;
+        }
+
+        process.execArgv.push(args.shift());
+    }
 
     if (args.length === 0 || args[0] === '-') {
         // `echo script | node`, and `node - args`: the program is on standard

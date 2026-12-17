@@ -37,7 +37,8 @@ function invalidCallback(callback) {
 // with nothing of the user's on the stack. An I/O callback can fire
 // synchronously inside user code (a socket write that completes inline), and
 // draining there would run promise jobs in the middle of a function that has
-// not returned — so fs and net leave this to the loop.
+// not returned — so fs leaves this to the loop, and net does it only for the
+// callbacks that cannot be inline: data arriving, and connections.
 function afterCallback() {
     drainTicks();
     native.runMicrotasks();
@@ -199,6 +200,11 @@ class Immediate {
 }
 
 function processImmediates() {
+    // An I/O callback leaves its ticks and promise jobs to the loop, and this is
+    // the next thing the loop does. They go first: after reading from a socket,
+    // process.nextTick() runs before setImmediate(), always.
+    afterCallback();
+
     const batch = immediateQueue;
 
     immediateQueue = [];
@@ -253,6 +259,8 @@ function clearImmediate(immediate) {
 // util.promisify(setTimeout) is a documented Node idiom with its own shape.
 setTimeout[kPromisify] = (delay, value) => new Promise(resolve => setTimeout(resolve, delay, value));
 setImmediate[kPromisify] = value => new Promise(resolve => setImmediate(resolve, value));
+
+export { afterCallback };
 
 export function installTimers(nativeApi, handleUncaught, drainTickQueue) {
     native = nativeApi;

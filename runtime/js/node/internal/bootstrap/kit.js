@@ -107,6 +107,27 @@ exports.primordials = {
     SafeSet: Set
 };
 
+// XOR with a repeating four-byte key, packed low byte first: WebSocket framing.
+function mask(source, output, offset, length, key) {
+    if (length === 0) {
+        return true;
+    }
+
+    let from = new Uint8Array(source.buffer, source.byteOffset, length);
+    const to = new Uint8Array(output.buffer, output.byteOffset + offset, length);
+
+    // Overlapping is allowed, and behaves as if the source had been copied.
+    if (from.buffer === to.buffer && from.byteOffset !== to.byteOffset) {
+        from = from.slice();
+    }
+
+    for (let i = 0; i < length; i++) {
+        to[i] = from[i] ^ (key >>> ((i & 3) * 8));
+    }
+
+    return true;
+}
+
 // Node's C++ bindings, by the names its lib/ asks for. Only the ones a
 // harvested file reaches for exist, and each is a module of its own so that
 // asking for one does not load the rest.
@@ -116,6 +137,10 @@ exports.internalBinding = function internalBinding(name) {
         // Flat, so it answers to more than signal names; its one reader only
         // asks whether a SIG* name is in it.
         return { os: { signals: __native.constants } };
+    case 'http_parser':
+        return require('internal/http_parser');
+    case 'buffer':
+        return { mask };
     default:
         throw new Error(`No such binding: ${name}`);
     }

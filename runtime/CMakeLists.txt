@@ -23,10 +23,14 @@ add_executable(t2-node
     src/timers.c
     src/process.c
     src/os.c
+    src/http.c
+    deps/llhttp/src/api.c
+    deps/llhttp/src/http.c
+    deps/llhttp/src/llhttp.c
     src/bundles/entry.c
     src/bundles/core_modules.c
 )
-target_include_directories(t2-node PRIVATE src)
+target_include_directories(t2-node PRIVATE src deps/llhttp/include)
 target_link_libraries(t2-node tjs)
 set_target_properties(t2-node PROPERTIES
     C_STANDARD 11

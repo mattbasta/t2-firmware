@@ -56,7 +56,9 @@ function write(console, stream, text) {
         }
 
         stream.write(text, err => {
-            if (err && listens && stream.listenerCount('error') === 0) {
+            // One already emitted is not coming again; a handler added for it
+            // would swallow the next failure instead.
+            if (err && !stream._writableState?.errorEmitted && stream.listenerCount('error') === 0) {
                 stream.once('error', noop);
             }
         });
