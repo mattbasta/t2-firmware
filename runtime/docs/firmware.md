@@ -30,14 +30,20 @@ because `$PREFIX/lib/node` is one of Node's global folders.
 
 ## Wiring it in
 
-Two lines in openwrt-tessel.
+Two lines in openwrt-tessel. They are on the `t2-node-runtime` branch of
+[mattbasta/openwrt-tessel](https://github.com/mattbasta/openwrt-tessel/tree/t2-node-runtime),
+a fork of the tree above; nothing else there differs from it.
 
-`feeds.conf` — add a feed that points at this directory's parent, wherever this
-repository is checked out:
+`feeds.conf` — a feed that points at this directory's `openwrt` folder. The path
+is relative to `openwrt/feeds` inside that tree, like the two feeds already
+there, so this repository has to be checked out beside it, as `t2-firmware`:
 
 ```
-src-link t2 /path/to/t2-firmware/runtime/openwrt
+src-link t2 ../../../t2-firmware/runtime/openwrt
 ```
+
+Checked out somewhere else, a link named `t2-firmware` beside openwrt-tessel
+does as well. The build machine has one.
 
 `config.mk` — select it in place of Node:
 
