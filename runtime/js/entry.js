@@ -77,7 +77,7 @@ function registerCoreModules() {
         { phase: 'Phase 2', doc: 'runtime/docs/phase2-plan.md',
             names: ['fs', 'net', 'child_process', 'os', 'tty', 'dns', 'constants'] },
         { phase: 'Phase 3', doc: 'runtime/docs/phase3-plan.md',
-            names: ['zlib', 'dgram'] }
+            names: ['dgram'] }
     ];
 
     for (const { phase, doc, names } of pending) {
@@ -447,6 +447,7 @@ function main() {
         http: native.http,
         tls: native.tls,
         crypto: native.crypto,
+        zlib: native.zlib,
         constants: native.constants,
         handleUncaught,
         omitted,

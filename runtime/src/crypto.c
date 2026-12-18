@@ -58,21 +58,6 @@ static JSValue t2_crypto_error(JSContext *ctx, int r) {
     return JS_ThrowInternalError(ctx, "mbedTLS error -0x%04x", (unsigned) -r);
 }
 
-/* The bytes of a Uint8Array, or NULL with an exception pending. An empty one may
- * have no memory behind it, which is not an error. */
-static uint8_t *t2_bytes_of(JSContext *ctx, JSValue value, size_t *length) {
-    static uint8_t none[1];
-    uint8_t *bytes = t2_bytes(ctx, length, value);
-
-    if (!bytes && !JS_HasException(ctx)) {
-        *length = 0;
-
-        return none;
-    }
-
-    return bytes;
-}
-
 /* A number of bytes that is also a sensible thing to allocate. */
 static int t2_length_of(JSContext *ctx, JSValue value, size_t *length) {
     int64_t n;

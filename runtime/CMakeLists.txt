@@ -56,6 +56,12 @@ add_compile_definitions(MBEDTLS_PLATFORM_DEV_RANDOM="/dev/urandom")
 
 add_subdirectory(deps/txiki.js)
 
+# miniz asserts, at the end of a stream, that it has not read past it. A stream
+# can be written that makes it (runtime/docs/omissions.md, zlib), so in a debug
+# build that is a way to stop the process from outside. zstream.c checks the
+# same thing and refuses the stream.
+target_compile_definitions(miniz PRIVATE NDEBUG)
+
 # `node`: txiki's core linked as a library, with our own entrypoint on top —
 # embedding rather than a patched copy of its CLI. The one seam txiki does not
 # offer an embedder is the choice of entrypoint, which the fork's patch 0002 adds
@@ -73,6 +79,8 @@ add_executable(t2-node
     src/http.c
     src/tls.c
     src/crypto.c
+    src/zlib.c
+    src/zstream.c
     deps/llhttp/src/api.c
     deps/llhttp/src/http.c
     deps/llhttp/src/llhttp.c
@@ -145,4 +153,37 @@ if(T2_SANITIZE)
         TARGET_DIRECTORY t2-fuzz-http
         PROPERTIES COMPILE_OPTIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,t2-fuzz-http>:-fsanitize-coverage=trace-pc>"
     )
+
+    # The compression streams, checked against the system's zlib: what one
+    # writes the other must read. zlib is here only as the reference, and is in
+    # nothing that ships. miniz is compiled in rather than linked so that the
+    # driver can see where in it an input went.
+    find_package(ZLIB)
+    if(ZLIB_FOUND)
+        add_executable(t2-fuzz-zlib EXCLUDE_FROM_ALL
+            test/fuzz/zlib.c
+            test/fuzz/driver.c
+            src/zstream.c
+            deps/txiki.js/deps/miniz/miniz.c
+        )
+        target_include_directories(t2-fuzz-zlib PRIVATE src deps/txiki.js/deps/miniz)
+        target_compile_definitions(t2-fuzz-zlib PRIVATE $<TARGET_PROPERTY:miniz,INTERFACE_COMPILE_DEFINITIONS>)
+        # As the runtime has it: see above.
+        set_source_files_properties(deps/txiki.js/deps/miniz/miniz.c
+            TARGET_DIRECTORY t2-fuzz-zlib PROPERTIES COMPILE_DEFINITIONS NDEBUG)
+        target_link_libraries(t2-fuzz-zlib ZLIB::ZLIB t2-flags)
+        # The sanitized build is a debug build for the engine's sake. Here that
+        # only makes a slow compressor slower, and fewer inputs get tried.
+        target_compile_options(t2-fuzz-zlib PRIVATE -O1)
+        set_target_properties(t2-fuzz-zlib PROPERTIES
+            C_STANDARD 11
+            OUTPUT_NAME fuzz-zlib
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+        )
+        set_source_files_properties(
+            src/zstream.c deps/txiki.js/deps/miniz/miniz.c
+            TARGET_DIRECTORY t2-fuzz-zlib
+            PROPERTIES COMPILE_OPTIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,t2-fuzz-zlib>:-fsanitize-coverage=trace-pc>"
+        )
+    endif()
 endif()

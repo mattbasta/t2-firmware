@@ -771,3 +771,60 @@ test-tls-wrap-econnreset-pipe.js Error: child_process.fork is not implemented by
 test-tls-wrap-no-abort.js Error: Cannot find module 'internal/test/binding'
 test-tls-wrap-timeout.js Error: Cannot find module 'internal/timers'
 test-tls-write-error.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
+test-zlib-brotli-16GB.js TypeError: not a function
+test-zlib-brotli-dictionary.js TypeError: not a function
+test-zlib-brotli-flush-invalid-kind.js TypeError: not a function
+test-zlib-brotli-flush.js TypeError: not a function
+test-zlib-brotli-from-brotli.js TypeError: not a function
+test-zlib-brotli-from-string.js TypeError: not a function
+test-zlib-brotli-kmaxlength-rangeerror.js TypeError: not a function
+test-zlib-brotli-reset.js Error: Cannot find module 'node:test'
+test-zlib-brotli.js AssertionError
+test-zlib-convenience-methods.js TypeError: not a function
+test-zlib-decode-strings.js TypeError: not a function
+test-zlib-empty-buffer.js TypeError: The "original" argument must be of type function
+test-zlib-flush.js Error: Cannot find module 'node:test'
+test-zlib-invalid-arg-value-brotli-compress.js TypeError: not a function
+test-zlib-invalid-input-memory.js Error: Cannot find module 'async_hooks'
+test-zlib-invalid-input.js TypeError: not a function
+test-zlib-maxOutputLength.js TypeError: not a function
+test-zlib-premature-end.js TypeError: not a function
+test-zlib-random-byte-pipes.js TypeError: not a function
+test-zlib-reject-garbage-after-end.js Error: Cannot find module 'node:test'
+test-zlib-reset-during-write.js TypeError: not a function
+test-zlib-reset-incomplete-output.js Error: Cannot find module 'node:test'
+test-zlib-truncated.js TypeError: not a function
+test-zlib-type-error.js Error: Cannot find module 'node:test'
+test-zlib-unused-weak.js TypeError: not a function
+test-zlib-write-after-end.js Error: Cannot find module 'node:test'
+test-zlib-write-after-flush.js TypeError: not a function
+test-zlib-zero-byte.js TypeError: not a function
+test-zlib-zero-windowBits.js Error: Cannot find module 'node:test'
+test-zlib-zip-coverage.js Error: Cannot find module 'node:test'
+test-zlib-zip-edgecases.js Error: Cannot find module 'node:test'
+test-zlib-zip-encoding.js Error: Cannot find module 'node:test'
+test-zlib-zip-experimental-warning.js Error: Cannot find module 'node:test'
+test-zlib-zip-file-lifecycle.js Error: Cannot find module 'node:test'
+test-zlib-zip-files.js Error: Cannot find module 'node:test'
+test-zlib-zip-fuzz.js Error: Cannot find module 'node:test'
+test-zlib-zip-hardening.js Error: Cannot find module 'node:test'
+test-zlib-zip-internals.js Error: Cannot find module 'node:test'
+test-zlib-zip-interop.js Error: Cannot find module 'node:test'
+test-zlib-zip-metadata.js Error: Cannot find module 'node:test'
+test-zlib-zip-property.js Error: Cannot find module 'node:test'
+test-zlib-zip-security-hardening.js Error: Cannot find module 'node:test'
+test-zlib-zip-security.js Error: Cannot find module 'node:test'
+test-zlib-zip-sync.js Error: Cannot find module 'node:test'
+test-zlib-zip-vfs.js Error: Cannot find module 'node:test'
+test-zlib-zip-writable.js Error: Cannot find module 'node:test'
+test-zlib-zip-zip64.js Error: Cannot find module 'node:test'
+test-zlib-zip.js Error: Cannot find module 'node:test'
+test-zlib-zstd-dictionary.js TypeError: not a function
+test-zlib-zstd-flush.js TypeError: not a function
+test-zlib-zstd-from-string.js TypeError: not a function
+test-zlib-zstd-from-zstd.js TypeError: not a function
+test-zlib-zstd-kmaxlength-rangeerror.js TypeError: not a function
+test-zlib-zstd-pledged-src-size.js TypeError: not a function
+test-zlib-zstd-reset-incomplete-frame.js Error: Cannot find module 'node:test'
+test-zlib-zstd-reset.js Error: Cannot find module 'node:test'
+test-zlib-zstd.js TypeError: not a function

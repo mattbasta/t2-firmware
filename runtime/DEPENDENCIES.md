@@ -180,7 +180,8 @@ The authoritative record is the manifest; this table summarizes the initial call
 | quickjs-ng, libuv, mbedTLS | Keep — Tier 0 | Engine, event loop, TLS + crypto primitives |
 | llhttp | Keep — Tier 0 | Vendored generated C from release tarballs |
 | ada | Keep — Tier 1, C++ waiver | WHATWG URL; no credible C equivalent |
-| miniz | Keep — Tier 1 | Backs `node:zlib` via a first-party shim |
+| miniz | Keep — Tier 1 | Backs `node:zlib` through `src/zstream.c`, which uses its raw codec and does the zlib and gzip framing itself. Built without its assertions: one of them can be failed from outside ([omissions.md](docs/omissions.md#zlib)) |
+| zlib | **Test only** | The system's, linked into the fuzz target `t2-fuzz-zlib` as the reference to compare with. Never in the runtime |
 | tweetnacl | Keep — Tier 1, contained | txiki surfaces only; `node:crypto` builds on mbedTLS |
 | libwebsockets | Keep — Tier 1, removal candidate | Re-evaluate once first-party http/ws on llhttp exist |
 | sqlite3 | Keep — Tier 1, **default ON** | `node:sqlite` parity + on-device storage; ~900 KB flash |

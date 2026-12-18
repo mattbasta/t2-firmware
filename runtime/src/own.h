@@ -129,6 +129,11 @@ static inline void *t2_alloc_array(JSContext *ctx, size_t count, size_t size) {
  * NULL exactly when JS_GetUint8Array gives NULL. */
 uint8_t *t2_bytes(JSContext *ctx, size_t *length, JSValueConst view);
 
+/* The same, for where an empty Uint8Array is as good as any other: one of those
+ * may have no memory behind it, and this points somewhere that is not NULL. So
+ * NULL only with an exception pending, for what is not a Uint8Array. */
+uint8_t *t2_bytes_of(JSContext *ctx, JSValueConst view, size_t *length);
+
 /* A reference to a typed array keeps the object alive, not its memory: JS can
  * take that away with transfer(), resize() or a transfer list while libuv is
  * still reading or writing there. So C that holds a pointer into a buffer while

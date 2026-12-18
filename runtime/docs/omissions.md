@@ -259,6 +259,80 @@ Different, and silent about it:
 **The first random number soon after booting may wait**, for the same reason and
 the same length of time as the first use of TLS above.
 
+## Zlib
+
+`node:zlib` is Node 26.13.1's own `zlib.js` over miniz, the deflate library
+that was already in the binary. It is not zlib, and one thing follows from that
+everywhere below: **what it writes is not byte for byte what Node writes**. Any
+inflater reads it, and it reads what any deflater wrote. A program that
+compares compressed bytes with ones made elsewhere, or hashes them, will see a
+difference.
+
+Built: `deflate`, `inflate`, `gzip`, `gunzip`, `deflateRaw`, `inflateRaw` and
+`unzip`, each as a callback, a `Sync` call, a stream class and a `create`
+function; `crc32`, `constants` and `codes`; dictionaries, `flush()`, `params()`,
+`reset()`, `maxOutputLength`, `finishFlush`, `chunkSize`, `info`, and gzip files
+of several members. The streams compress on libuv's threadpool, so the loop
+runs meanwhile.
+
+Missing, and absent rather than stubbed, so that `typeof zlib.brotliCompress`
+is how a program finds out:
+
+| | |
+|---|---|
+| Brotli: `brotliCompress`, `BrotliCompress` and the rest | A second library, which is not in the binary. Nothing of the board's era asks for it. |
+| Zstandard: `zstdCompress`, `ZstdCompress` and the rest | Recent Node only, and a third library. |
+| ZIP archives: `ZipArchive` and the rest | Recent Node only. The npm packages that read and write ZIP run on `inflateRaw` and `deflateRaw`, which are built. |
+
+Different, and silent about it:
+
+- **`memLevel` is checked and then ignored.** The compressor takes about 320 KB
+  when it is in use whatever is asked for, and the inflater 43 KB. Both are
+  allocated on the first write, not when the stream is made.
+- **A window smaller than 32 KB compresses worse than zlib's.** miniz has one
+  window size. For a smaller `windowBits` the compressor is made to forget what
+  it has seen every so often, so that what it writes can be read with the
+  window the header promises. The header says the size asked for, as zlib's does.
+- **`strategy`** `Z_FILTERED`, `Z_RLE` and `Z_FIXED` are miniz's reading of
+  them, not zlib's. The output is valid either way.
+- **`level` 0 to 9 are miniz's levels**, which do not match zlib's one for one.
+  On the two files measured, at 9 the sizes were within a percent of zlib's, at
+  3 and 6 the same or up to a tenth smaller, and at 1 a few percent larger.
+- **There is no `ZLIB_VERNUM`** in `constants`, and no Brotli or Zstandard
+  parameters.
+
+**Reading is more forgiving than zlib's, in two ways that are known.**
+
+- A copy from before the start of the output is read as zeroes. zlib says
+  `invalid distance too far back`.
+- A corrupt stream is caught, but not always at the same byte, and with fewer
+  words for it. Where zlib says `invalid block type`, `invalid stored block
+  lengths`, `invalid distance code` and a dozen others, this says `invalid
+  compressed data`. `code` and `errno` are zlib's: `Z_DATA_ERROR`, -3. The
+  messages for a bad header, a bad checksum, a truncated stream and a
+  dictionary are zlib's own words.
+
+A stream whose checksum is right is read to the same bytes as zlib reads it.
+What differs is only what is said about a stream that is wrong.
+
+**A defect in miniz, worked around.** A deflate block can declare a table of
+codes with a code missing from it. zlib refuses such a table. miniz 3.1.1
+builds it, and reads the missing code as a zero byte that used up no input, for
+ever: 5 bytes in, unlimited bytes out. Upstream changed this in February 2026
+and the copy in txiki is older. That change, put into our copy by hand and
+tried, stops it when the input arrives whole and not when it arrives one, two
+or three bytes at a time. `zstream.c` refuses a stream that makes output this
+way, and one that ends having read past its own end, which is the same defect
+seen from the other side. The first is found by ratio, so it is a guard and
+not a repair: nothing got past it in 24 minutes of fuzzing against zlib,
+and that is all that can be said.
+
+**The global `DecompressionStream` is txiki's, calls miniz directly, and has
+no such guard.** Sixty-one bytes given to it took 3 GB in nine seconds on the
+build machine, and were still going when they were stopped. Until the web
+globals step, do not
+give it bytes from somewhere that is not trusted. `node:zlib` is safe to.
+
 ## A note on build variants
 
 The idea of a **slim build** — one that drops optional weight, with the full

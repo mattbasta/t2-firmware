@@ -101,15 +101,38 @@ function cachedResult(fn) {
 }
 
 // Node keeps one function that warns once, and whether to is asked each time.
+// A code is warned about once however many of these carry it.
+const codesWarned = new Set();
+
 function getDeprecationWarningEmitter(code, message, deprecated, useEmitSync, shouldEmit = () => true) {
     let warned = false;
 
     return function (...args) {
         if (!warned && !process.noDeprecation && shouldEmit(...args)) {
             warned = true;
-            process.emitWarning(message, 'DeprecationWarning', code, deprecated);
+
+            if (code === undefined || !codesWarned.has(code)) {
+                codesWarned.add(code);
+                process.emitWarning(message, 'DeprecationWarning', code, deprecated);
+            }
         }
     };
+}
+
+function deprecateInstantiation(target, code, ...args) {
+    getDeprecationWarningEmitter(
+        code, `Instantiating ${target.name} without the 'new' keyword has been deprecated.`, target)();
+
+    return Reflect.construct(target, args);
+}
+
+const experimentsWarned = new Set();
+
+function emitExperimentalWarning(feature) {
+    if (!experimentsWarned.has(feature)) {
+        experimentsWarned.add(feature);
+        process.emitWarning(`${feature} is an experimental feature and might change at any time`, 'ExperimentalWarning');
+    }
 }
 
 // WebCrypto's limit on getRandomValues() has an error of its own.
@@ -124,6 +147,8 @@ module.exports = {
     assertCrypto() {}, // a build of Node can be without it
     assignFunctionName,
     cachedResult,
+    deprecateInstantiation,
+    emitExperimentalWarning,
     deprecate: (...args) => require('util').deprecate(...args),
     // Node hands these numbers to C++ along with the names. Nothing here reads them.
     encodingsMap: {},

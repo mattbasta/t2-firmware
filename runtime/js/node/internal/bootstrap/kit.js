@@ -23,6 +23,7 @@ exports.primordials = {
 
     AggregateError,
     Array,
+    ArrayBuffer,
     BigInt,
     Boolean,
     DataView,
@@ -36,6 +37,7 @@ exports.primordials = {
     Symbol,
     SyntaxError,
     TypeError,
+    Uint32Array,
     Uint8Array,
     decodeURIComponent,
 
@@ -70,6 +72,7 @@ exports.primordials = {
     JSONStringify: JSON.stringify,
     MathAbs: Math.abs,
     MathFloor: Math.floor,
+    MathMax: Math.max,
     MathMin: Math.min,
     NumberIsFinite: Number.isFinite,
     NumberIsInteger: Number.isInteger,
@@ -82,6 +85,7 @@ exports.primordials = {
     ObjectAssign: Object.assign,
     ObjectDefineProperties: Object.defineProperties,
     ObjectDefineProperty: Object.defineProperty,
+    ObjectEntries: Object.entries,
     ObjectFreeze: Object.freeze,
     ObjectGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
     ObjectGetPrototypeOf: Object.getPrototypeOf,
@@ -186,6 +190,9 @@ exports.internalBinding = function internalBinding(name) {
             os: { signals: __native.constants },
             get crypto() {
                 return require('internal/crypto/constants');
+            },
+            get zlib() {
+                return require('internal/zlib/binding').constants;
             }
         };
     case 'http_parser':
@@ -196,6 +203,8 @@ exports.internalBinding = function internalBinding(name) {
         return require('internal/crypto/binding');
     case 'messaging':
         return { QuotaExceededError: require('internal/util').QuotaExceededError };
+    case 'zlib':
+        return require('internal/zlib/binding');
     case 'tls_wrap':
         return require('internal/tls/handle');
     case 'tcp_wrap':

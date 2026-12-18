@@ -193,7 +193,7 @@ def main():
     ap.add_argument("node", help="path to the runtime, or a wrapper command in quotes")
     ap.add_argument("patterns", nargs="*", default=["fs", "net", "child-process", "os", "process", "console", "stdout", "stdio", "signal",
                                                          "stream", "stream2", "stream3", "event-emitter", "events", "http",
-                                                         "tls", "https", "crypto"],
+                                                         "tls", "https", "crypto", "zlib"],
                     help="test-<pattern>-* groups to run "
                          "(default: every group with a module behind it)")
     ap.add_argument("--timeout", type=int, default=60)

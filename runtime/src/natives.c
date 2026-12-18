@@ -487,6 +487,7 @@ void t2_register_natives(JSContext *ctx) {
     t2_register_http(ctx, natives);
     t2_register_tls(ctx, natives);
     t2_register_crypto(ctx, natives);
+    t2_register_zlib(ctx, natives);
 
     JS_SetPropertyStr(ctx, global, "__t2native", natives);
 

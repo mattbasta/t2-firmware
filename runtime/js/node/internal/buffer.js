@@ -6,5 +6,6 @@
 const { Buffer } = require('buffer');
 
 exports.FastBuffer = function FastBuffer(arrayBuffer, byteOffset, length) {
-    return Buffer.from(arrayBuffer, byteOffset, length);
+    // With no arguments it is an empty one, as a typed array's constructor is.
+    return arrayBuffer === undefined ? Buffer.alloc(0) : Buffer.from(arrayBuffer, byteOffset, length);
 };

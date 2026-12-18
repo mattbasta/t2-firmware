@@ -590,6 +590,336 @@ async function aDigestUsedBadly() {
         `CRYPTO: exit with PBKDF2 at work${leaving.stderr ? `: ${leaving.stderr.slice(0, 300)}` : ''}`);
 }
 
+// The handle behind a compression stream: what zlib.js calls, called without it.
+// A write goes to another thread with two of the program's buffers, and the
+// program is free to do as it likes with them and with the handle meanwhile.
+async function aCompressionStreamUsedBadly() {
+    const zlib = require('zlib');
+    const cp = require('child_process');
+    const C = zlib.constants;
+    const first = zlib.createDeflate();
+    const Handle = first._handle.constructor;
+
+    first.close();
+
+    // A handle with a callback of our own in place of zlib.js's. A write that
+    // was sent off comes back to it, or to onerror if the stream refused it.
+    const make = (mode, done, dictionary) => {
+        const handle = new Handle(mode);
+
+        handle.failed = [];
+        handle.done = done || (() => {});
+        handle.onerror = (message, errno, code) => {
+            handle.failed.push(code);
+
+            if (!handle.waited) {
+                handle.done();
+            }
+        };
+        handle.state = new Uint32Array(2);
+        handle.init(15, 6, 8, 0, handle.state, handle.done, dictionary, false);
+
+        return handle;
+    };
+    // The calls that answer before they return.
+    const now = (handle, fn) => {
+        handle.waited = true;
+
+        try {
+            fn();
+
+            return 'nothing';
+        } catch (err) {
+            return err.code || err.name;
+        } finally {
+            handle.waited = false;
+        }
+    };
+    const words = Buffer.alloc(64 << 10, 'the quick brown fox ');
+    const junk = [undefined, null, -1, 2 ** 40, NaN, 'text', {}, [], () => {}, new ArrayBuffer(8)];
+
+    // Arguments of every wrong kind. None of them is a crash.
+    {
+        const handle = make(C.DEFLATE);
+        const out = Buffer.alloc(1000);
+
+        handle.waited = true;
+
+        for (const bad of junk) {
+            thrown(() => handle.writeSync(bad, words, 0, 10, out, 0, 1000));
+            thrown(() => handle.writeSync(C.Z_NO_FLUSH, bad, 0, 10, out, 0, 1000));
+            thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, bad, 10, out, 0, 1000));
+            thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, bad, out, 0, 1000));
+            thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, bad, 0, 1000));
+            thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, out, bad, 1000));
+            thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, out, 0, bad));
+            thrown(() => handle.params(bad, bad));
+            thrown(() => new Handle(bad).init(bad, bad, bad, bad, bad, bad, bad, bad));
+            thrown(() => new Handle(C.INFLATE).init(15, 6, 8, 0, new Uint32Array(2), () => {}, bad, bad));
+            thrown(() => new Handle(bad).writeSync(0, words, 0, 10, out, 0, 1000));
+            thrown(() => zlib.crc32(bad, bad));
+        }
+
+        for (const [inOffset, inLength, outOffset, outLength] of [
+            [0, words.length + 1, 0, 1000], [words.length, 1, 0, 1000], [1, words.length, 0, 1000], [-1, 10, 0, 1000],
+            [0, 10, 0, 1001], [0, 10, 1000, 1], [0, 10, 1, 1000], [0, 10, -1, 10], [2 ** 31, 2 ** 31, 0, 10], [0, 10, 2 ** 32, 2 ** 32],
+            [2 ** 53, 1, 0, 10], [0, -5, 0, 10], [0, 10, 0, -5]
+        ]) {
+            eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, inOffset, inLength, out, outOffset, outLength)), 'ERR_OUT_OF_RANGE',
+                `ZLIB: a write of ${inLength} from ${inOffset} into ${outLength} at ${outOffset}`);
+        }
+
+        eq(handle.failed.length > 0, true, 'ZLIB: what the stream itself refused went to onerror');
+        handle.close();
+        handle.close();
+        eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, out, 0, 1000)), 'TypeError', 'ZLIB: a write after close()');
+        eq(thrown(() => handle.reset()), 'TypeError', 'ZLIB: reset() after close()');
+        eq(thrown(() => handle.params(1, 0)), 'TypeError', 'ZLIB: params() after close()');
+        eq(thrown(() => new Handle(C.DEFLATE).close()), 'nothing', 'ZLIB: close() of a handle that was never started');
+    }
+
+    // While a write is with the other thread, everything else is refused, the
+    // buffers cannot be taken away, and close() waits.
+    {
+        let calls = 0;
+        let finish;
+        const finished = new Promise(resolve => {
+            finish = resolve;
+        });
+        const handle = make(C.GZIP, () => {
+            calls++;
+            finish();
+        });
+        const input = new Uint8Array(words);
+        const out = new Uint8Array(4096);
+
+        handle.write(C.Z_NO_FLUSH, input, 0, input.length, out, 0, out.length);
+        eq(thrown(() => handle.write(C.Z_NO_FLUSH, input, 0, 10, out, 0, 10)), 'TypeError', 'ZLIB: a write during a write');
+        eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, input, 0, 10, out, 0, 10)), 'TypeError', 'ZLIB: a writeSync during a write');
+        eq(thrown(() => handle.params(1, 0)), 'TypeError', 'ZLIB: params() during a write');
+        eq(thrown(() => handle.reset()), 'TypeError', 'ZLIB: reset() during a write');
+        eq(thrown(() => input.buffer.transfer(0)), 'TypeError', 'ZLIB: transfer() of the input during a write');
+        eq(thrown(() => out.buffer.transfer(0)), 'TypeError', 'ZLIB: transfer() of the output during a write');
+        eq(thrown(() => structuredClone(out.buffer, { transfer: [out.buffer] })), 'TypeError', 'ZLIB: structuredClone of the output during a write');
+        handle.close();
+        handle.close();
+        await finished;
+        await turn(20);
+        eq(calls, 1, 'ZLIB: a write closed on its way still calls back, once');
+        eq(out[0], 0x1f, 'ZLIB: and wrote what it was writing');
+        eq(thrown(() => input.buffer.transfer(0)), 'nothing', 'ZLIB: transfer() of the input after the write');
+        eq(thrown(() => out.buffer.transfer(0)), 'nothing', 'ZLIB: transfer() of the output after the write');
+        eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, Buffer.alloc(10), 0, 10)), 'TypeError', 'ZLIB: and is closed afterwards');
+    }
+
+    // An argument whose conversion does the thing the checks were made before.
+    {
+        const out = new Uint8Array(4096);
+        let handle = make(C.DEFLATE);
+
+        eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, out, 0, {
+            valueOf() {
+                handle.close();
+
+                return 4096;
+            }
+        })), 'TypeError', 'ZLIB: a write whose own argument closes the stream');
+
+        let late;
+        const started = new Promise(resolve => {
+            late = make(C.DEFLATE, resolve);
+        });
+
+        eq(thrown(() => late.writeSync(C.Z_NO_FLUSH, words, 0, 10, out, 0, {
+            valueOf() {
+                late.write(C.Z_NO_FLUSH, words, 0, words.length, new Uint8Array(4096), 0, 4096);
+
+                return 4096;
+            }
+        })), 'TypeError', 'ZLIB: a write whose own argument starts another');
+        await started;
+        late.close();
+
+        handle = make(C.DEFLATE);
+
+        const gone = new Uint8Array(4096);
+
+        eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, words, 0, 10, gone, 0, {
+            valueOf() {
+                gone.buffer.transfer(0);
+
+                return 4096;
+            }
+        })) === 'nothing', false, 'ZLIB: a write whose own argument takes the output buffer away');
+        handle.close();
+    }
+
+    // Buffers that are not what they were: shrunk, and one and the same.
+    {
+        const handle = make(C.DEFLATERAW);
+
+        handle.waited = true;
+
+        const memory = new ArrayBuffer(8192, { maxByteLength: 8192 });
+        const follows = new Uint8Array(memory);
+
+        follows.fill(0x61);
+        memory.resize(16);
+        eq(thrown(() => handle.writeSync(C.Z_NO_FLUSH, follows, 0, 8192, new Uint8Array(100), 0, 100)), 'ERR_OUT_OF_RANGE',
+            'ZLIB: input from a buffer that shrank');
+        eq(thrown(() => handle.writeSync(C.Z_SYNC_FLUSH, words, 0, 4096, follows, 0, 8192)), 'ERR_OUT_OF_RANGE',
+            'ZLIB: output into a buffer that shrank');
+        eq(thrown(() => handle.writeSync(C.Z_SYNC_FLUSH, follows, 0, 16, follows, 0, 16)), 'nothing', 'ZLIB: what is left of it can be used');
+
+        const both = new Uint8Array(words.subarray(0, 4096));
+
+        eq(thrown(() => handle.writeSync(C.Z_FINISH, both, 0, 4096, both, 0, 4096)), 'nothing', 'ZLIB: compressing a buffer into itself');
+        eq(thrown(() => handle.writeSync(C.Z_FINISH, new Uint8Array(0), 0, 0, new Uint8Array(0), 0, 0)), 'nothing', 'ZLIB: nothing into nothing');
+        handle.close();
+
+        const reader = make(C.INFLATE, null, follows);
+
+        eq(now(reader, () => reader.writeSync(C.Z_FINISH, zlib.deflateSync(words), 0, 50, both, 0, 4096)), 'nothing',
+            'ZLIB: a dictionary from a buffer that shrank');
+        reader.close();
+    }
+
+    // Started again while a write is out, and left for the collector with one.
+    {
+        const seen = [];
+        let handle;
+        const done = new Promise(resolve => {
+            handle = make(C.DEFLATE, () => {
+                seen.push('first');
+                resolve();
+            });
+        });
+
+        handle.write(C.Z_FINISH, words, 0, words.length, new Uint8Array(4096), 0, 4096);
+        handle.init(15, 1, 8, 0, new Uint32Array(2), () => seen.push('second'), undefined, false);
+        eq(now(handle, () => handle.writeSync(C.Z_FINISH, words, 0, 100, new Uint8Array(4096), 0, 4096)), 'nothing',
+            'ZLIB: a handle started again while its first stream is writing');
+        await done;
+        eq(seen.join(), 'first', 'ZLIB: and the first write comes back to the callback it was started with');
+
+        let came = 0;
+
+        for (let i = 0; i < 40; i++) {
+            make(i % 2 ? C.GZIP : C.GUNZIP, () => came++).write(C.Z_NO_FLUSH, words, 0, 3000, new Uint8Array(4096), 0, 4096);
+        }
+
+        for (let i = 0; came < 40 && i < 500; i++) {
+            await turn(10);
+        }
+
+        eq(came, 40, 'ZLIB: forty streams dropped with a write out each all call back, or say what was wrong');
+    }
+
+    // What a program's callback throws is its own uncaught exception.
+    {
+        const caught = [];
+        const onUncaught = err => caught.push(err.message);
+
+        process.on('uncaughtException', onUncaught);
+        await new Promise(resolve => zlib.gzip(words, () => {
+            setImmediate(resolve);
+
+            throw new Error('from gzip');
+        }));
+        await new Promise(resolve => make(C.DEFLATE, () => {
+            setImmediate(resolve);
+
+            throw new Error('from a handle');
+        }).write(C.Z_FINISH, words, 0, 100, new Uint8Array(4096), 0, 4096));
+        process.removeListener('uncaughtException', onUncaught);
+        eq(caught.join(), 'from gzip,from a handle', 'ZLIB: a callback that throws is an uncaught exception');
+    }
+
+    // Leaving with compression at work on other threads, as with PBKDF2.
+    const leaving = cp.spawnSync(process.execPath, ['-e', `
+        const zlib = require('zlib');
+        const input = Buffer.alloc(200000, 'the quick brown fox ');
+
+        for (let n = 0; n < 8; n++) {
+            zlib.gzip(input, () => console.log('finished'));
+            zlib.createGunzip().write(zlib.gzipSync(input));
+        }
+
+        console.log('leaving');
+        process.exit(0);
+    `], { encoding: 'utf8' });
+
+    eq(`${leaving.status} ${leaving.signal} ${leaving.stdout.trim()}`, '0 null leaving',
+        `ZLIB: exit with compression at work${leaving.stderr ? `: ${leaving.stderr.slice(0, 300)}` : ''}`);
+
+    // Methods at random on a pool of handles, as below for sockets.
+    const seed = Number(process.env.T2_SEED) || Date.now() % 1e9;
+    let state = seed;
+    const random = n => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+
+        return (state >>> 8) % n;
+    };
+    const pool = [];
+    const packed = [zlib.deflateSync(words), zlib.gzipSync(words), zlib.deflateRawSync(words), words];
+    let owed = 0;
+    let twice = 0;
+
+    // A handle started again while a write is out has two out, and no more.
+    const fresh = () => {
+        const handle = make(1 + random(7), () => {
+            owed--;
+            twice += --handle.out < 0 ? 1 : 0;
+        }, random(4) ? undefined : words.subarray(0, random(40000)));
+
+        handle.out = 0;
+
+        return handle;
+    };
+
+    for (let i = 0; i < 2000; i++) {
+        if (pool.length < 8 || random(20) === 0) {
+            pool[pool.length < 8 ? pool.length : random(8)] = fresh();
+        }
+
+        const handle = pool[random(pool.length)];
+        const input = packed[random(packed.length)];
+        const size = random(4) ? random(300) : random(input.length);
+        const from = random(input.length - size + 1);
+        const out = new Uint8Array(random(3) ? 1 + random(5000) : random(3));
+
+        switch (random(12)) {
+            case 0: case 1: case 2: case 3:
+                if (thrown(() => handle.write(random(6), input, from, size, out, 0, out.length)) === 'nothing') {
+                    owed++;
+                    handle.out++;
+                }
+
+                break;
+            case 4: case 5: case 6: now(handle, () => handle.writeSync(random(6), input, from, size, out, 0, out.length)); break;
+            case 7: now(handle, () => handle.params(random(11) - 1, random(5))); break;
+            case 8: now(handle, () => handle.reset()); break;
+            case 9: handle.close(); break;
+            case 10:
+                now(handle, () => handle.init(8 + random(8), random(10), 8, random(5), handle.state, handle.done, undefined, random(2) === 0));
+                break;
+            default: now(handle, () => handle.writeSync(C.Z_FINISH, input, from, size, out, 0, out.length));
+        }
+
+        if (random(6) === 0) {
+            await turn();
+        }
+    }
+
+    for (let i = 0; owed > 0 && i < 500; i++) {
+        await turn(10);
+    }
+
+    pool.forEach(handle => handle.close());
+    eq(owed, 0, `ZLIB: every write that was accepted called back (T2_SEED=${seed})`);
+    eq(twice, 0, `ZLIB: and called back once (T2_SEED=${seed})`);
+}
+
 async function methodsInAnyOrder() {
     const seed = Number(process.env.T2_SEED) || Date.now() % 1e9;
     let state = seed;
@@ -722,6 +1052,7 @@ async function main() {
         aTlsConnectionUnderAttack,
         aTlsHandleUsedBadly,
         aDigestUsedBadly,
+        aCompressionStreamUsedBadly,
         methodsInAnyOrder
     ]) {
         // Forgetting a callback looks like waiting for ever. The longest of these

@@ -69,6 +69,19 @@ uint8_t *t2_bytes(JSContext *ctx, size_t *length, JSValueConst view) {
     return bytes;
 }
 
+uint8_t *t2_bytes_of(JSContext *ctx, JSValueConst view, size_t *length) {
+    static uint8_t none[1];
+    uint8_t *bytes = t2_bytes(ctx, length, view);
+
+    if (!bytes && !JS_HasException(ctx)) {
+        *length = 0;
+
+        return none;
+    }
+
+    return bytes;
+}
+
 /* Every buffer C is using right now; see own.h. Rarely more than a few. */
 static t2_pin_t t2_pins = { &t2_pins, &t2_pins, JS_UNDEFINED };
 

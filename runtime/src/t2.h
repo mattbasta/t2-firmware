@@ -71,6 +71,10 @@ void t2_register_tls(JSContext *ctx, JSValue natives);
  * runtime/src/crypto.c. */
 void t2_register_crypto(JSContext *ctx, JSValue natives);
 
+/* Compression streams, behind node:zlib. See runtime/src/zlib.c, and zstream.c
+ * for the compressing itself. */
+void t2_register_zlib(JSContext *ctx, JSValue natives);
+
 /* Starts mbedTLS's random numbers, waiting first for the kernel to have some.
  * 0, or -1 when there is no source of them. */
 int t2_crypto_ready(void);

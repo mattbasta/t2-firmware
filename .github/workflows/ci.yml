@@ -51,7 +51,7 @@ jobs:
         run: runtime/test/run.sh build/host/node
 
   runtime-sanitized:
-    name: runtime memory checks (ASan, UBSan, leaks) + HTTP parser fuzzing
+    name: runtime memory checks (ASan, UBSan, leaks) + fuzzing
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -81,12 +81,23 @@ jobs:
           mkdir -p build/fuzz && cd build/fuzz
           ../sanitized/fuzz-http ../../runtime/test/fuzz/corpus/http
           ../sanitized/fuzz-http -seconds="$SECONDS_EACH" ../../runtime/test/fuzz/corpus/http
+      - name: Fuzz the compression streams, against zlib
+        # zlib is the reference here and is in nothing that ships.
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'schedule' && '1500' || '120' }}
+        run: |
+          dpkg -s zlib1g-dev >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends zlib1g-dev
+          cmake -S runtime -B build/sanitized >/dev/null
+          cmake --build build/sanitized --target t2-fuzz-zlib -j"$(nproc)"
+          mkdir -p build/fuzz && cd build/fuzz
+          ../sanitized/fuzz-zlib ../../runtime/test/fuzz/corpus/zlib
+          ../sanitized/fuzz-zlib -seconds="$SECONDS_EACH" ../../runtime/test/fuzz/corpus/zlib
       - name: What the fuzzer found
         if: failure()
         run: |
           for f in build/fuzz/crash-*; do
             [ -f "$f" ] || continue
-            echo "$f — base64 -d > crash, then FUZZ_VERBOSE=1 build/sanitized/fuzz-http crash"
+            echo "$f — base64 -d > crash, then FUZZ_VERBOSE=1 build/sanitized/fuzz-http crash (or fuzz-zlib)"
             base64 "$f"
           done
 

@@ -271,3 +271,84 @@ microseconds a turn on this processor, and Node's `Hash` is a stream object with
 several layers to it. `crypto.hash()` skips most of them. A password hashed with
 PBKDF2 at today's recommended 600,000 rounds of SHA-256 would take 20 seconds.
 The binary is 61 KB larger.
+
+## 9. `zlib`
+
+| | |
+| --- | --- |
+| `zlib.js` | Node's own, with its Brotli, Zstandard and ZIP exports deleted at the end |
+| `internal/zlib/binding.js` | what Node has in C++: the `Zlib` class, the constants, `crc32` |
+| `src/zstream.c` | the codec, with no JavaScript in it: miniz's raw deflate, and the zlib and gzip framing, dictionaries, flushes and error policy around it |
+| `src/zlib.c` | the class that holds one, and the threadpool |
+| `test/fuzz/zlib.c` | the codec against real zlib, both ways |
+
+[omissions.md](omissions.md#zlib) has what is missing and what differs.
+
+**Why the framing is ours.** miniz has a zlib-shaped API, `mz_inflate` and
+`mz_deflate`, and txiki uses it. It cannot do what `node:zlib` promises: no
+gzip, no dictionary, no `params()`, no stopping exactly at the end of a stream
+so that the next gzip member can be read, and no error that says which thing
+was wrong. Under it is a raw codec, `tdefl` and `tinfl`, which can be driven to
+do all of it. So `zstream.c` writes and checks the headers and trailers itself
+and speaks zlib's error codes and, where it can tell, zlib's words.
+
+**One write at a time, on another thread.** `write()` pins both buffers and
+goes to libuv's threadpool; `writeSync()` does the same work at once. While a
+write is out every other call on that stream throws, as Node's does, and
+`close()` waits for it. A buffer that is pinned cannot be detached or
+transferred, so nothing the program does meanwhile can move the bytes the
+thread is reading. `test/native.js` tries: 2,000 random calls on a pool of
+streams, per seed, under the sanitizers.
+
+**Tested against zlib rather than against itself.** `test/zlib.js` is run by
+stock Node and by this runtime. Each writes twenty streams into
+`zlib-fixtures.json`, and each reads the other's forty. The fuzz target links
+the system's zlib, which the runtime itself never does: every input is read by
+both, in pieces cut two different ways, and whatever zlib reads this must read
+to the same bytes; whatever either writes the other must read back.
+
+**What the fuzzer found**, each now a seed in `test/fuzz/corpus/zlib`:
+
+- A zlib header that names a dictionary, split across two writes, was read as
+  a header that does not.
+- miniz reads a code that is missing from a block's table as a zero byte that
+  cost nothing: 24 MB out of 49 bytes, and no end to it. zlib refuses the
+  table.
+- The same missing code makes miniz read past the end of the stream when the
+  input comes two bytes at a time, and then fail an assertion: in a debug
+  build, a way to stop the process with 531 bytes. miniz is now built without
+  its assertions, and `zstream.c` checks what the assertion checked.
+
+Upstream's fix for the second, carried over by hand to our copy and tried,
+stops it when the input arrives whole and not when it arrives one, two or
+three bytes at a time.
+
+Of Node's 89 `zlib` tests 31 pass. 57 are in the baseline: most are about
+Brotli, Zstandard or ZIP, and the rest need `node:test`, `async_hooks`,
+`stream/web` or `gc()`, or have a Brotli row in a table that is otherwise
+deflate. Fourteen of those were run with the Brotli rows taken out, and pass.
+
+Measured on the board, both ends in one process:
+
+| | |
+| --- | --- |
+| `require('zlib')` | 67 ms |
+| gzip, 286 KB of JavaScript, level 1 / 6 / 9 | 3.2 / 0.75 / 0.47 MB/s, to 33% / 26% / 26% |
+| gzip, 516 KB of JSON, level 1 / 6 / 9 | 5.4 / 1.1 / 0.46 MB/s, to 14% / 8.9% / 8.6% |
+| gunzip | 9 to 12 MB/s |
+| `gzipSync` / `gunzipSync` of 1 KB | 2.8 ms / 2.3 ms |
+| `crc32` of 400 KB | 5.9 ms |
+| memory for a gzip stream, written 1 KB / in full use | 88 KB / 320 KB |
+| memory for a gunzip stream | 25 KB to 43 KB |
+
+zlib on the same data makes 25.9% and 9.9% at level 6. A gzip of 400 KB on the
+threadpool took 379 ms, and a 10 ms timer ran 36 times meanwhile.
+
+**Tried and not kept: miniz's smaller compressor** (`TDEFL_LESS_MEMORY`). It
+takes 170 KB in use rather than 320 KB, and 31 KB rather than 88 KB for a
+stream that has only seen a kilobyte. At the default level it was a fifth
+slower on the JavaScript and 4% slower on the JSON, with sizes within half a
+percent. The board is short of processor before it is short of 150 KB, so the
+default stays. It is one compile definition if that changes.
+
+The binary grew by 41 KB, to 6,973 KB.
