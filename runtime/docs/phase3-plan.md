@@ -197,3 +197,77 @@ tests newly fails; the one that asserted the old order is rewritten.
 Unlike patches 0002 to 0004, this one changes behavior that upstream chose on
 purpose, in its commit `0b582683`. It would need a different shape to be offered
 upstream: a dispatch of its own for the polyfills, which does drain.
+
+## 8. `crypto`
+
+| | |
+| --- | --- |
+| `crypto.js`, `internal/crypto/{hash,random,pbkdf2,hkdf}.js`, `internal/streams/lazy_transform.js` | Node's own, unedited |
+| `internal/crypto/binding.js` | what Node has in C++: `Hash`, `Hmac` and the jobs |
+| `internal/crypto/{util,keys}.js` | the few helpers those files use, out of Node's 1,300 lines |
+| the other ten files in `internal/crypto` | what is not built, each saying so when called |
+| `src/crypto.c` | mbedTLS's digests, HMAC, PBKDF2, HKDF and random bytes |
+
+Built: digests, HMAC, random bytes, PBKDF2, HKDF and `timingSafeEqual`.
+[omissions.md](omissions.md#crypto) has what is missing. For ciphers and
+signatures the global `crypto.subtle`, which is txiki's, already works.
+
+Only PBKDF2 leaves the loop. It goes to libuv's threadpool with copies of the
+password and salt, so nothing the program does to its buffers afterwards can
+reach it. Everything else is quick enough to do at once.
+
+Of Node's 166 `crypto` tests 12 pass and 12 skip themselves. All but a handful
+of the rest stop at something that is not built: a cipher, a signature or a key
+object, often in the first lines of a test that goes on to check a digest. Our
+own `test/crypto.js` checks the built part against published answers and against
+stock Node. Nine `http`, `tls` and `https` tests that were waiting for `crypto`
+now pass.
+
+**A bug in the engine, found here and older than this step.** A `Uint8Array` made
+without a length follows its buffer when that is resized. quickjs-ng 0.16.0 tells
+native code the length such a view began with. After `resize()` to something
+smaller, that is past the end of what is allocated. `socket.end(buffer)` sent
+32 KB of the heap that way; the sanitized build caught it when a test passed
+such a view to a digest. All our C now takes bytes through `t2_bytes`, which
+never says more than the buffer holds, and `c-check.py` refuses the engine's
+call anywhere else. Upstream has since fixed the engine. txiki's own C calls it
+about sixty times. `crypto.subtle`, `crypto.getRandomValues`, `Blob`,
+`TextEncoder` and `TextDecoder` were tried with such a view under the sanitizers
+and none read past the end; the rest have not been tried.
+
+Other things found on the way, now fixed:
+
+- **A Buffer to hex was a loop in JS**, a millisecond for 64 bytes on the board.
+  It is the engine's `toHex()` now, 65 microseconds.
+- **`Buffer.from(sharedArrayBuffer, offset, length)` ignored the offset and
+  length.**
+- **A read wider than its buffer** threw `ERR_OUT_OF_RANGE` where Node throws
+  `ERR_BUFFER_OUT_OF_BOUNDS`.
+- **`util.deprecate()` of a class** gave a function that was no longer the class:
+  `instanceof` failed and statics were gone.
+- **`common.expectWarning`** in the Node test shim predated `process.emitWarning`
+  and failed every test that used it. One `https` test passes now that it works.
+- **A `pbkdf2()` callback that threw** was logged and dropped. It is an uncaught
+  exception, as in Node.
+
+`--pending-deprecation` is accepted, because Node's random test needs it.
+
+Measured on the board:
+
+| | |
+| --- | --- |
+| `require('crypto')` | 77 ms, of which `stream` is 57 |
+| MD5 / SHA-1 / SHA-256 / SHA-512 / SHA3-256 | 20 / 13 / 6.7 / 4.6 / 1.6 MB/s |
+| `createHash('sha256').update(64 bytes).digest('hex')` | 0.42 ms |
+| `crypto.hash('sha256', 64 bytes)` | 0.24 ms |
+| `createHmac` the same | 0.6 ms |
+| `randomBytes(32)` / `randomUUID()` | 0.3 ms / 0.1 ms |
+| `randomBytes` of a megabyte | 223 ms |
+| PBKDF2, 10,000 rounds, SHA-1 / SHA-256 / SHA-512 | 0.31 s / 0.34 s / 1.04 s |
+
+A small digest costs far more in JS than in mbedTLS: SHA-256 of 64 bytes is about
+twenty microseconds of arithmetic. The interpreter runs a trivial loop at about 3
+microseconds a turn on this processor, and Node's `Hash` is a stream object with
+several layers to it. `crypto.hash()` skips most of them. A password hashed with
+PBKDF2 at today's recommended 600,000 rounds of SHA-256 would take 20 seconds.
+The binary is 61 KB larger.

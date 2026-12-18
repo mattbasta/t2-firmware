@@ -118,6 +118,17 @@ static inline void *t2_alloc_array(JSContext *ctx, size_t count, size_t size) {
 
 /* --- buffers in use ---------------------------------------------------------- */
 
+/* The bytes of a Uint8Array and how many of them there are: what
+ * JS_GetUint8Array answers, with a length that can be believed. The engine's own
+ * (quickjs-ng 0.16.0) reports the length a view was made with. A view made with
+ * none follows its buffer, and when that has been resize()d smaller the engine
+ * still claims the old size, past the end of what is allocated. This never
+ * says more than the buffer holds. (After a resize() larger it says the old,
+ * smaller size, which is wrong and harmless; a newer engine says the right one.)
+ *
+ * NULL exactly when JS_GetUint8Array gives NULL. */
+uint8_t *t2_bytes(JSContext *ctx, size_t *length, JSValueConst view);
+
 /* A reference to a typed array keeps the object alive, not its memory: JS can
  * take that away with transfer(), resize() or a transfer list while libuv is
  * still reading or writing there. So C that holds a pointer into a buffer while

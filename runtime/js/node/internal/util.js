@@ -100,11 +100,36 @@ function cachedResult(fn) {
     return () => (result ??= fn()).slice();
 }
 
+// Node keeps one function that warns once, and whether to is asked each time.
+function getDeprecationWarningEmitter(code, message, deprecated, useEmitSync, shouldEmit = () => true) {
+    let warned = false;
+
+    return function (...args) {
+        if (!warned && !process.noDeprecation && shouldEmit(...args)) {
+            warned = true;
+            process.emitWarning(message, 'DeprecationWarning', code, deprecated);
+        }
+    };
+}
+
+// WebCrypto's limit on getRandomValues() has an error of its own.
+class QuotaExceededError extends DOMException {
+    constructor(message) {
+        super(message, 'QuotaExceededError');
+    }
+}
+
 module.exports = {
+    QuotaExceededError,
     assertCrypto() {}, // a build of Node can be without it
     assignFunctionName,
     cachedResult,
+    deprecate: (...args) => require('util').deprecate(...args),
+    // Node hands these numbers to C++ along with the names. Nothing here reads them.
+    encodingsMap: {},
     filterDuplicateStrings,
+    getDeprecationWarningEmitter,
+    lazyDOMException: (message, name) => new DOMException(message, name),
     getLazy,
     kEmptyObject,
     normalizeEncoding,

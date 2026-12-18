@@ -15,12 +15,17 @@ const uncurry = fn => call.bind(fn);
 const AsyncIteratorPrototype = Object.getPrototypeOf(
     Object.getPrototypeOf(async function* () { /* only for its prototype */ }).prototype);
 
+const typedArrayGetter = name => uncurry(
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), name).get);
+
 exports.primordials = {
     __proto__: null,
 
     AggregateError,
     Array,
+    BigInt,
     Boolean,
+    DataView,
     Date,
     Error,
     Number,
@@ -35,6 +40,7 @@ exports.primordials = {
     decodeURIComponent,
 
     ArrayBufferIsView: ArrayBuffer.isView,
+    ArrayBufferPrototypeGetByteLength: uncurry(Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get),
     ArrayIsArray: Array.isArray,
     ArrayPrototypeFill: uncurry(Array.prototype.fill),
     ArrayPrototypeFilter: uncurry(Array.prototype.filter),
@@ -50,6 +56,12 @@ exports.primordials = {
     ArrayPrototypeSplice: uncurry(Array.prototype.splice),
     ArrayPrototypeUnshift: uncurry(Array.prototype.unshift),
     AsyncIteratorPrototype,
+    BigIntPrototypeToString: uncurry(BigInt.prototype.toString),
+    DataViewPrototypeGetBuffer: uncurry(Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer').get),
+    DataViewPrototypeGetByteLength: uncurry(Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get),
+    DataViewPrototypeGetByteOffset: uncurry(Object.getOwnPropertyDescriptor(DataView.prototype, 'byteOffset').get),
+    DataViewPrototypeGetUint8: uncurry(DataView.prototype.getUint8),
+    DateNow: Date.now,
     ErrorCaptureStackTrace: Error.captureStackTrace,
     FunctionPrototypeBind: uncurry(bind),
     FunctionPrototypeCall: uncurry(call),
@@ -62,9 +74,11 @@ exports.primordials = {
     NumberIsFinite: Number.isFinite,
     NumberIsInteger: Number.isInteger,
     NumberIsNaN: Number.isNaN,
+    NumberIsSafeInteger: Number.isSafeInteger,
     NumberMAX_SAFE_INTEGER: Number.MAX_SAFE_INTEGER,
     NumberMIN_SAFE_INTEGER: Number.MIN_SAFE_INTEGER,
     NumberParseInt: Number.parseInt,
+    NumberPrototypeToString: uncurry(Number.prototype.toString),
     ObjectAssign: Object.assign,
     ObjectDefineProperties: Object.defineProperties,
     ObjectDefineProperty: Object.defineProperty,
@@ -85,9 +99,12 @@ exports.primordials = {
     ReflectOwnKeys: Reflect.ownKeys,
     RegExpPrototypeExec: uncurry(RegExp.prototype.exec),
     StringFromCharCode: String.fromCharCode,
+    StringFromCharCodeApply: (codes) => String.fromCharCode.apply(null, codes),
     StringPrototypeEndsWith: uncurry(String.prototype.endsWith),
     StringPrototypeIncludes: uncurry(String.prototype.includes),
     StringPrototypeIndexOf: uncurry(String.prototype.indexOf),
+    StringPrototypePadStart: uncurry(String.prototype.padStart),
+    StringPrototypeReplace: uncurry(String.prototype.replace),
     StringPrototypeSlice: uncurry(String.prototype.slice),
     StringPrototypeSplit: uncurry(String.prototype.split),
     StringPrototypeStartsWith: uncurry(String.prototype.startsWith),
@@ -101,8 +118,14 @@ exports.primordials = {
     SymbolHasInstance: Symbol.hasInstance,
     SymbolIterator: Symbol.iterator,
     SymbolSpecies: Symbol.species,
+    TypedArrayPrototypeFill: uncurry(Uint8Array.prototype.fill),
+    TypedArrayPrototypeGetBuffer: typedArrayGetter('buffer'),
+    TypedArrayPrototypeGetByteLength: typedArrayGetter('byteLength'),
+    TypedArrayPrototypeGetByteOffset: typedArrayGetter('byteOffset'),
+    TypedArrayPrototypeGetLength: typedArrayGetter('length'),
     TypedArrayPrototypeGetSymbolToStringTag: uncurry(Object.getOwnPropertyDescriptor(
         Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get),
+    TypedArrayPrototypeIncludes: uncurry(Uint8Array.prototype.includes),
     TypedArrayPrototypeSet: uncurry(Uint8Array.prototype.set),
 
     // Node's Safe* are subclasses with frozen prototypes, for the same
@@ -170,7 +193,9 @@ exports.internalBinding = function internalBinding(name) {
     case 'buffer':
         return { mask };
     case 'crypto':
-        return require('internal/tls/context');
+        return require('internal/crypto/binding');
+    case 'messaging':
+        return { QuotaExceededError: require('internal/util').QuotaExceededError };
     case 'tls_wrap':
         return require('internal/tls/handle');
     case 'tcp_wrap':

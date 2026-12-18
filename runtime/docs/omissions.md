@@ -60,8 +60,8 @@ And two things that are command-line rather than API:
 - **No REPL.** `node` with no script, on a terminal, prints usage. With a
   script on standard input (`echo '…' | node`, or `node -`) it runs it.
 - **Almost no flags.** `-e`, `-p`, `-v`, `-h`, `-`, `--insecure-http-parser`
-  (and `--no-`), `--max-http-header-size=`, `--tls-min-v1.x`, `--tls-max-v1.x`
-  and `--tls-cipher-list=`. Node's other flags
+  (and `--no-`), `--max-http-header-size=`, `--pending-deprecation`,
+  `--tls-min-v1.x`, `--tls-max-v1.x` and `--tls-cipher-list=`. Node's other flags
   (`--no-deprecation`, `--require`, `--inspect` and the rest) are rejected as
   bad options rather than silently ignored; the first two have in-program
   equivalents (`process.noDeprecation`, a `require` at the top).
@@ -104,6 +104,10 @@ No decision has been made against these; they are queued.
   `getActiveResourcesInfo`, `resourceUsage`, `report`, `constrainedMemory`,
   `setUncaughtExceptionCaptureCallback` — is absent. `cpuUsage`, `memoryUsage`,
   `uptime`, `hrtime`, `emitWarning` and the `'warning'` event are real.
+- **The rest of `node:crypto`**: ciphers, signatures, key agreement and keys as
+  objects. mbedTLS has what they need and TLS already uses it; what is missing is
+  the part of Node's C++ that sits between. Until then `crypto.subtle` does most
+  of it ([Crypto](#crypto) has the list).
 - **`fs.glob`/`globSync`** (Node 22+). Era code uses the npm `glob` package,
   which runs on this runtime today — it is in the test corpus. Building Node's
   own would duplicate that for nobody.
@@ -209,7 +213,51 @@ Where certificates are judged differently from OpenSSL:
   mbedTLS's tickets do not hold the certificate, so a client that resumed could
   not be told from one that had none.
 
-`X509Certificate` comes with `crypto`.
+`crypto.X509Certificate` is not built. `getPeerCertificate()` has the same
+information.
+
+## Crypto
+
+`node:crypto` is Node 26.13.1's own JavaScript for the part that is built, over
+mbedTLS. The rest of the module is there to be asked for and says it is missing.
+
+Built:
+
+| | |
+|---|---|
+| `createHash`, `hash`, `createHmac`, `getHashes` | MD5, SHA-1, SHA-224 to SHA-512, SHA3-224 to SHA3-512, under any of the names OpenSSL gives them |
+| `randomBytes`, `randomFill`, `randomFillSync`, `randomInt`, `randomUUID`, `randomUUIDv7` | from mbedTLS's generator, seeded by the kernel |
+| `pbkdf2`, `pbkdf2Sync`, `hkdf`, `hkdfSync` | over any of those digests |
+| `timingSafeEqual` | |
+| `webcrypto`, `subtle`, `getRandomValues` | the global `crypto`, which is txiki's |
+
+Missing, with an error when called:
+
+| | |
+|---|---|
+| `createCipheriv`, `createDecipheriv`, `publicEncrypt` and the other three | `crypto.subtle` has AES-GCM, AES-CBC and RSA-OAEP |
+| `createSign`, `createVerify`, `sign`, `verify` | `crypto.subtle` has ECDSA and RSA |
+| `createECDH`, `createDiffieHellman`, `diffieHellman` | `crypto.subtle` has ECDH |
+| `generateKeyPair`, `generateKey` and their `Sync` forms | `crypto.subtle.generateKey` |
+| `KeyObject`, `createSecretKey`, `createPublicKey`, `createPrivateKey` | A key is its bytes, or PEM text. `createHmac`, `pbkdf2` and `hkdf` take those. |
+| `scrypt`, `argon2`, `encapsulate`, `decapsulate` | mbedTLS has none of them. PBKDF2 is built. |
+| `generatePrime`, `checkPrime`, `X509Certificate`, `Certificate`, `createMac` | |
+
+Digests that are not there are refused as Node refuses a name OpenSSL does not
+know: RIPEMD-160, SHA-512/224 and SHA-512/256, SHAKE, BLAKE2, SM3 and `md5-sha1`.
+`getHashes()` lists only what works.
+
+Different, and silent about it:
+
+- `getCiphers()` and `getCurves()` are empty lists.
+- Only `pbkdf2()` works on another thread. `randomBytes`, `randomFill`, `randomInt`
+  and `hkdf` with a callback do the work at once and call back afterwards. A
+  megabyte of random bytes holds the loop for as long as it takes to make.
+- `setFips(true)` throws, `setEngine()` throws as it does in a Node built without
+  engines, and `secureHeapUsed()` is all zeroes.
+
+**The first random number soon after booting may wait**, for the same reason and
+the same length of time as the first use of TLS above.
 
 ## A note on build variants
 

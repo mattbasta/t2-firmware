@@ -18,6 +18,8 @@ RULES = [
      {"process.c": 4, "natives.c": 1}),
     (r"\bJS_(Call|Invoke)\s*\(", "rule 4: use t2_call",
      {"own.c": 1, "http.c": 1}),
+    (r"\bJS_GetUint8Array\s*\(", "rule 5: use t2_bytes, whose length can be believed",
+     {"own.c": 1}),
     (r"\b(js_)?(malloc|mallocz|realloc)(_rt)?\s*\([^;]*[\w)\]]\s+\*\s+[\w(]", "rule 6: use T2_ARRAY or t2_alloc_array", {}),
     (r"\b(strcpy|strcat|sprintf|vsprintf|gets|alloca|strncpy|strncat)\s*\(", "rule 7: use snprintf, or carry the length", {}),
 ]

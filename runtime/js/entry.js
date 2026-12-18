@@ -38,6 +38,7 @@ Options:
                         refuse HTTP that is malformed but understandable
   --max-http-header-size=BYTES
                         default 16384
+  --pending-deprecation warn about what Node means to deprecate
 `;
 
 // Core modules that exist today. Everything else the era expects is registered
@@ -76,7 +77,7 @@ function registerCoreModules() {
         { phase: 'Phase 2', doc: 'runtime/docs/phase2-plan.md',
             names: ['fs', 'net', 'child_process', 'os', 'tty', 'dns', 'constants'] },
         { phase: 'Phase 3', doc: 'runtime/docs/phase3-plan.md',
-            names: ['crypto', 'zlib', 'dgram'] }
+            names: ['zlib', 'dgram'] }
     ];
 
     for (const { phase, doc, names } of pending) {
@@ -445,6 +446,7 @@ function main() {
         os: native.os,
         http: native.http,
         tls: native.tls,
+        crypto: native.crypto,
         constants: native.constants,
         handleUncaught,
         omitted,
@@ -475,6 +477,8 @@ function main() {
             cliOptions['--insecure-http-parser'] = !option.startsWith('--no-');
         } else if (option === '--max-http-header-size' && /^\d+$/.test(value)) {
             cliOptions[option] = Number(value);
+        } else if (option === '--pending-deprecation' && value === undefined) {
+            cliOptions[option] = true;
         } else if (/^--tls-(min-v1\.[0-3]|max-v1\.[23])$/.test(option) && value === undefined) {
             cliOptions[option] = true;
         } else if (option === '--tls-cipher-list' && value) {

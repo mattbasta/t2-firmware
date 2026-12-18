@@ -1,9 +1,8 @@
-// crypto.X509Certificate comes with node:crypto (runtime/docs/phase3-plan.md).
+// crypto.X509Certificate is not built. tls's getPeerCertificate() has the same
+// information.
 
 'use strict';
 
-exports.InternalX509Certificate = class X509Certificate {
-    constructor() {
-        __native.omitted('crypto.X509Certificate', 'getPeerCertificate() has the same information')();
-    }
-};
+const X509Certificate = __native.omitted('crypto.X509Certificate', 'getPeerCertificate() has the same information');
+
+module.exports = { X509Certificate, InternalX509Certificate: X509Certificate };

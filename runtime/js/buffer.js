@@ -72,18 +72,13 @@ function binaryString(bytes) {
     return out;
 }
 
-const HEX = '0123456789abcdef';
+// The engine's own, taken before a program can replace them. In JS, sixty-four
+// bytes to hex took a millisecond on the board.
+const nativeToHex = Uint8Array.prototype.toHex;
+const nativeFromHex = Uint8Array.fromHex.bind(Uint8Array);
 
 function toHex(bytes) {
-    let out = '';
-
-    for (let i = 0; i < bytes.length; i++) {
-        const b = bytes[i];
-
-        out += HEX[b >> 4] + HEX[b & 15];
-    }
-
-    return out;
+    return nativeToHex.call(bytes);
 }
 
 function hexValue(code) {
@@ -102,8 +97,15 @@ function hexValue(code) {
     return -1;
 }
 
-// Node stops at the first byte it cannot decode rather than throwing.
+// Node stops at the first byte it cannot decode rather than throwing, which the
+// engine's own does. So that is tried first, and this is for what it refuses.
 function fromHex(str) {
+    try {
+        return nativeFromHex(str);
+    } catch {
+        // an odd length, or something that is not a hex digit
+    }
+
     const out = new Uint8Array(str.length >>> 1);
     let n = 0;
 
@@ -280,10 +282,35 @@ function outOfRange(name, range, value) {
     return err;
 }
 
+// Node tells three mistakes apart: an offset that is not a whole number, a
+// buffer too short for any offset to do, and an offset past the last that would.
 function checkBounds(buf, offset, size) {
-    if (typeof offset !== 'number' || offset < 0 || offset + size > buf.length) {
-        throw outOfRange('offset', `>= 0 and <= ${Math.max(buf.length - size, 0)}`, offset);
+    if (typeof offset === 'number' && offset >= 0 && offset + size <= buf.length && Math.floor(offset) === offset) {
+        return;
     }
+
+    if (typeof offset !== 'number') {
+        const err = new TypeError(
+            `The "offset" argument must be of type number. Received ${offset === null ? 'null' : `type ${typeof offset}`}`);
+
+        err.code = 'ERR_INVALID_ARG_TYPE';
+
+        throw err;
+    }
+
+    if (Math.floor(offset) !== offset) {
+        throw outOfRange('offset', 'an integer', offset);
+    }
+
+    if (buf.length < size) {
+        const err = new RangeError('Attempt to access memory outside buffer bounds');
+
+        err.code = 'ERR_BUFFER_OUT_OF_BOUNDS';
+
+        throw err;
+    }
+
+    throw outOfRange('offset', `>= 0 and <= ${buf.length - size}`, offset);
 }
 
 class Buffer extends Uint8Array {
@@ -296,7 +323,7 @@ class Buffer extends Uint8Array {
 
             super(bytes.length);
             this.set(bytes);
-        } else if (value instanceof ArrayBuffer) {
+        } else if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) {
             // Also the path the engine takes for subarray(), which calls the
             // species constructor as (buffer, byteOffset, length).
             if (encodingOrOffset === undefined) {
@@ -321,7 +348,7 @@ class Buffer extends Uint8Array {
             return new Buffer(value, encodingOrOffset);
         }
 
-        if (value instanceof ArrayBuffer) {
+        if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) {
             return new Buffer(value, encodingOrOffset, length);
         }
 
@@ -375,7 +402,7 @@ class Buffer extends Uint8Array {
                 return value.byteLength;
             }
 
-            if (value instanceof ArrayBuffer) {
+            if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) {
                 return value.byteLength;
             }
 
@@ -451,7 +478,7 @@ class Buffer extends Uint8Array {
             return '';
         }
 
-        return decodeBytes(this.subarray(from, to), enc);
+        return decodeBytes(from === 0 && to === this.length ? this : this.subarray(from, to), enc);
     }
 
     toJSON() {

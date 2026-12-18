@@ -740,7 +740,7 @@ static JSValue t2_proc_spawn_sync(JSContext *ctx, JSValue this_val, int argc, JS
     uint8_t *input_bytes = NULL;
 
     if (!JS_IsUndefined(input) && !JS_IsNull(input)) {
-        input_bytes = JS_GetUint8Array(ctx, &input_len, input);
+        input_bytes = t2_bytes(ctx, &input_len, input);
 
         if (!input_bytes) {
             return JS_EXCEPTION;

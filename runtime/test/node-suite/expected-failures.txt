@@ -78,6 +78,148 @@ test-console-no-swallow-stack-overflow.js AssertionError: Missing expected excep
 test-console-table.js AssertionError: Missing expected exception.
 test-console-tty-colors-per-stream.js AssertionError: 'Hello 42\n' strictEqual 'Hello [33m42[39m\n'
 test-console-tty-colors.js AssertionError: Missing expected exception.
+test-crypto-argon2-job.js Error: Cannot find module 'internal/test/binding'
+test-crypto-argon2.js Error: crypto.argon2Sync is not implemented by this runtime: mbedTLS has no Argon2. See runtime/docs/omissions.md.
+test-crypto-async-sign-verify.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-certificate.js Error: crypto.Certificate is not implemented by this runtime: SPKAC is not built. See runtime/docs/omissions.md.
+test-crypto-cipherbase-options-fast-path.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-cipheriv-cbc-cts.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-cipheriv-decipheriv.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-classes.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-default-shake-lengths-oneshot.js Error: Digest method shake128 is not supported
+test-crypto-dep0203.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-dep0204.js TypeError: not a function
+test-crypto-dh-constructor.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-curves.js Error: crypto.createDiffieHellman is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-errors.js Error: crypto.createDiffieHellman is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-generate-keys.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-group-setters.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-leak.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-modp2-views.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-modp2.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-odd-key.js Error: crypto.createDiffieHellman is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-padding.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-shared.js Error: crypto.createDiffieHellmanGroup is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh-stateless.js Error: crypto.diffieHellman is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-dh.js Error: crypto.createDiffieHellman is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-domain.js Error: Cannot find module 'domain'
+test-crypto-domains.js Error: Cannot find module 'domain'
+test-crypto-ec-jwk-coordinates.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-ecdh-convert-key.js TypeError: not a function
+test-crypto-ecdh-setpublickey-deprecation.js Error: crypto.createECDH is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-eddsa-variants.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-encap-decap.js Error: crypto.encapsulate is not implemented by this runtime: mbedTLS has no key encapsulation. See runtime/docs/omissions.md.
+test-crypto-encoding-validation-error.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-fips-indicator-strict.js Error: Cannot find module 'node:diagnostics_channel'
+test-crypto-fips.js Error: Cannot find module 'internal/test/binding'
+test-crypto-gcm-explicit-short-tag.js Error: crypto.createDecipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-gcm-implicit-short-tag.js Error: crypto.createDecipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-getcipherinfo.js Error: crypto.getCipherInfo is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-hash-stream-error.js Error: Cannot find module 'internal/crypto/util'
+test-crypto-hash.js Error: Digest method not supported
+test-crypto-hkdf.js Error: crypto.createSecretKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-hmac.js Error: crypto.createSecretKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-job-error-parity.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-jwk-raw-validation.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-kem-shared-key.js Error: Cannot find module 'worker_threads'
+test-crypto-key-encoding-provider-cipher.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-key-objects-ec-jwk-private.js Error: crypto.createECDH is not implemented by this runtime: key agreement is not built yet. See runtime/docs/omissions.md.
+test-crypto-key-objects-messageport.js Error: Cannot find module 'vm'
+test-crypto-key-objects-raw.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-key-objects-to-crypto-key.js Error: Cannot find module 'internal/crypto/util'
+test-crypto-key-objects.js Error: crypto.KeyObject is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-key-reuse-concurrent.js Error: Cannot find module 'worker_threads'
+test-crypto-key-store.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-dsa-key-object.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-dsa.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-elliptic-curve-jwk-ec.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-elliptic-curve-jwk-rsa.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-elliptic-curve-jwk.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-encrypted-private-key-der.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-encrypted-private-key.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-explicit-elliptic-curve-encrypted-p256.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-explicit-elliptic-curve-encrypted.js.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-explicit-elliptic-curve.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-named-elliptic-curve-encrypted-p256.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-named-elliptic-curve-encrypted.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-named-elliptic-curve.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-async-rsa.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-bit-length.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-dh-classic.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-ec-group-names.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-eddsa.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-empty-passphrase-no-error.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-empty-passphrase-no-prompt.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-invalid-parameter-encoding-dsa.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-invalid-parameter-encoding-ec.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-key-object-without-encoding.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-key-objects.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-no-rsassa-pss-params.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-non-standard-public-exponent.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-promisify.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-raw.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-rfc8017-9-1.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-rfc8017-a-2-3.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-rsa-pss.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen-sync.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keygen.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-keyobject-brand-check.js Error: crypto.createSecretKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-keyobject-clone-transfer.js Error: Cannot find module 'node:worker_threads'
+test-crypto-keyobject-hidden-slots.js Error: crypto.createSecretKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-keyobject-no-own-symbols.js Error: crypto.createSecretKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-mac-errors.js Error: crypto.createMac is not implemented by this runtime: crypto.createHmac is the one that is built. See runtime/docs/omissions.md.
+test-crypto-mac-vectors.js Error: Cannot find module 'internal/util'
+test-crypto-mac.js Error: Cannot find module 'internal/util'
+test-crypto-negative-zero.js Error: crypto.checkPrime is not implemented by this runtime: prime numbers are not built yet. See runtime/docs/omissions.md.
+test-crypto-no-algorithm.js Error: Cannot find module 'worker_threads'
+test-crypto-oaep-zero-length.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-oneshot-hash-xof.js Error: Digest method shake128 is not supported
+test-crypto-op-during-process-exit.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-padding.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-pkcs12.js Error: crypto.parsePKCS12 is not implemented by this runtime: PFX and PKCS#12 files are not supported. See runtime/docs/omissions.md.
+test-crypto-pqc-encrypted-pkcs8.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-pqc-key-objects-ml-dsa.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-pqc-key-objects-ml-kem.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-pqc-key-objects-slh-dsa.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-pqc-keygen-ml-dsa.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-pqc-keygen-ml-kem.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-pqc-keygen-slh-dsa.js Error: crypto.generateKeyPair is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-pqc-sign-verify-ml-dsa.js Error: crypto.sign is not implemented by this runtime: signatures are not built yet. See runtime/docs/omissions.md.
+test-crypto-prepare-asymmetric-cryptokey.js Error: Cannot find module 'internal/crypto/keys'
+test-crypto-prepare-asymmetric-key.js Error: Cannot find module 'internal/crypto/keys'
+test-crypto-prime.js Error: Cannot find module 'worker_threads'
+test-crypto-private-decrypt-gh32240.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-provider-cache-snapshot.js [stderr]
+test-crypto-provider-cache.js Error: Cannot find module 'node:worker_threads'
+test-crypto-provider-hash-options.js TypeError: cannot read property 'split' of undefined
+test-crypto-provider-hashes.js Error: Cannot find module 'internal/test/binding'
+test-crypto-psychic-signatures.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-publicDecrypt-fails-first-time.js Error: crypto.generateKeyPairSync is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-random-cache-snapshot.js [stderr]
+test-crypto-randomfillsync-trace-sync-io.js AssertionError: 1 strictEqual 0
+test-crypto-raw-key-type-validation.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-rsa-dsa.js Error: crypto.publicEncrypt is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-rsa-multiprime-jwk.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-rsa-oaep-mgf1.js Error: crypto.publicEncrypt is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-rsa-pkcs1-public-key.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-rsa-pss-default-salt-length.js Error: crypto.createPrivateKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-rsa-pss-parameters.js Error: crypto.createPublicKey is not implemented by this runtime: keys are bytes or PEM text here, not objects. See runtime/docs/omissions.md.
+test-crypto-scrypt.js Error: crypto.scryptSync is not implemented by this runtime: mbedTLS has no scrypt; crypto.pbkdf2 is built. See runtime/docs/omissions.md.
+test-crypto-sec-level.js Error: Cannot find module 'internal/crypto/util'
+test-crypto-secret-keygen.js Error: crypto.generateKey is not implemented by this runtime: making keys is not built yet. See runtime/docs/omissions.md.
+test-crypto-secure-heap.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
+test-crypto-sign-verify.js Error: crypto.createSign is not implemented by this runtime: signatures are not built yet. See runtime/docs/omissions.md.
+test-crypto-stream.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-subtle-cross-realm.js Error: Cannot find module 'vm'
+test-crypto-subtle-zero-length.js ReferenceError: CryptoKey is not defined
+test-crypto-update-encoding.js Error: crypto.createCipheriv is not implemented by this runtime: ciphers are not built yet. See runtime/docs/omissions.md.
+test-crypto-verify-failure.js Error: crypto.createVerify is not implemented by this runtime: signatures are not built yet. See runtime/docs/omissions.md.
+test-crypto-worker-thread.js Error: Cannot find module 'worker_threads'
+test-crypto-x509-brand-check.js Error: Cannot find module 'internal/crypto/x509'
+test-crypto-x509-clone-transfer.js Error: Cannot find module 'node:worker_threads'
+test-crypto-x509-hidden-slots.js Error: crypto.X509Certificate is not implemented by this runtime: getPeerCertificate() has the same information. See runtime/docs/omissions.md.
+test-crypto-x509-name-non-string.js Error: crypto.X509Certificate is not implemented by this runtime: getPeerCertificate() has the same information. See runtime/docs/omissions.md.
+test-crypto-x509.js Error: Cannot find module 'internal/crypto/x509'
 test-event-emitter-no-error-provided-to-error-event.js Error: Cannot find module 'domain'
 test-events-customevent.js Error: Cannot find module 'internal/event_target'
 test-events-getmaxlisteners.js TypeError: The "emitter" argument must be an instance of EventEmitter or EventTarget. Received an instance of EventTarget
@@ -273,7 +415,6 @@ test-http-agent-domain-reused-gc.js Error: Cannot find module 'async_hooks'
 test-http-agent-reuse-drained-socket-only.js TypeError: cannot read property 'getReport' of undefined
 test-http-agent-uninitialized-with-handle.js TypeError: not a function
 test-http-autoselectfamily.js Error: Cannot find module 'dgram': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-http-chunk-problem.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-http-client-abort-destroy.js AssertionError: 0 strictEqual 1
 test-http-client-highwatermark.js Error: Cannot find module 'internal/streams/state'
 test-http-client-immediate-error.js Error: Cannot find module 'internal/test/binding'
@@ -314,10 +455,8 @@ test-https-client-renegotiation-limit.js AssertionError: ifError got unwanted ex
 test-https-localaddress.js Error: Cannot find module 'internal/test/binding'
 test-https-pfx.js Error: PFX and PKCS#12 files are not supported by this runtime: give the certificate and the key as PEM, in the cert and key options. See runtime/docs/omissions.md.
 test-https-resume-after-renew.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-https-selfsigned-no-keycertsign-no-crash.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-https-server-connections-checking-leak.js Error: Cannot find module 'async_hooks'
 test-https-snicallback-override.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-https-strict.js (node:1005444) Warning: Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification.
 test-net-autoselectfamily-attempt-timeout-cli-option.js TypeError: not a function
 test-net-autoselectfamily-attempt-timeout-default-value.js TypeError: not a function
 test-net-autoselectfamily-commandline-option.js AssertionError: function should not have been called at    at apply (native)
@@ -542,8 +681,6 @@ test-stream-wrap-drain.js Error: Cannot find module 'internal/js_stream_socket'
 test-stream-wrap-encoding.js Error: Cannot find module 'internal/js_stream_socket'
 test-stream-wrap.js Error: Cannot find module 'internal/test/binding'
 test-stream-writable-samecb-singletick.js Error: Cannot find module 'async_hooks'
-test-tls-alpn-callback-sync-end-newsession.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-tls-async-cb-after-socket-end.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-tls-canonical-ip.js Error: Cannot find module 'internal/test/binding'
 test-tls-cipher-list.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-tls-cli-max-version-1.2.js test: U U U U U SSLv2_method U expect U U ERR_TLS_INVALID_PROTOCOL_METHOD
@@ -568,7 +705,6 @@ test-tls-connect-memleak.js Error: Cannot find module 'async_hooks'
 test-tls-connect-stream-writes.js Error: error:SSL routines::no cipher match
 test-tls-dhe.js Error: Cannot find module 'internal/crypto/util'
 test-tls-disable-renegotiation.js AssertionError: false strictEqual true
-test-tls-ecdh-multiple.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-tls-enable-keylog-cli.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
 test-tls-enable-trace-cli.js Error: Cannot find module 'internal/test/binding'
 test-tls-enable-trace.js Error: Cannot find module 'internal/test/binding'
@@ -578,9 +714,6 @@ test-tls-env-extra-ca-with-options.js Error: child_process.fork is not implement
 test-tls-env-extra-ca.js Error: child_process.fork is not implemented by this runtime: it needs an IPC channel this runtime has no path to, and on a 64 MB board a second runtime per child is not a thing to encourage. See runt
 test-tls-external-accessor.js AssertionError: Missing expected exception.
 test-tls-generic-stream.js TypeError: cannot read property 'toString' of null
-test-tls-get-ca-certificates-bundled.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-tls-get-ca-certificates-default.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-tls-get-ca-certificates-system.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-tls-get-ca-certificates-worker-no-use-system-ca.js Error: Cannot find module 'worker_threads'
 test-tls-get-ca-certificates-worker-use-system-ca.js Error: Cannot find module 'worker_threads'
 test-tls-getcertificate-x509.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
@@ -605,7 +738,6 @@ test-tls-off-thread-cert-loading.js Error: Cannot find module 'crypto': it is a 
 test-tls-onread-static-buffer.js AssertionError: function should not have been called at    at apply (native)
 test-tls-peer-certificate-encoding.js Error: write EPROTO error:SSL routines::ssl/tls alert handshake failure (alert number 40)
 test-tls-peer-certificate-repeated-reads.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
-test-tls-peer-certificate.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.
 test-tls-pfx-authorizationerror.js Error: PFX and PKCS#12 files are not supported by this runtime: give the certificate and the key as PEM, in the cert and key options. See runtime/docs/omissions.md.
 test-tls-psk-alpn-callback-exception-handling.js Error: Cannot find module 'node:test'
 test-tls-psk-circuit.js Error: error:SSL routines::no cipher match

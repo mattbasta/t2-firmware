@@ -8,6 +8,7 @@ const defaults = {
     // a decade of devices and small servers send (runtime/docs/omissions.md).
     '--insecure-http-parser': true,
     '--max-http-header-size': 16 * 1024,
+    '--pending-deprecation': false,
     '--use-env-proxy': false,
 
     // Node's, without the suites that name something we do not have.

@@ -24,7 +24,6 @@
 #include "t2.h"
 
 #include <cacert.h>
-#include <errno.h>
 #include <mbedtls/asn1.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/constant_time.h>
@@ -42,11 +41,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-#ifdef __linux__
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
 
 /* What one TLS record can hold. */
 #define T2_TLS_MAX_PLAINTEXT 16384
@@ -306,20 +300,6 @@ static t2_tls_ctx_t *t2_tls_ctx_of(JSContext *ctx, JSValue value) {
     return JS_GetOpaque2(ctx, value, t2_tls_ctx_class_id);
 }
 
-/* Waits until the kernel has gathered enough to make random numbers from, which
- * it has for good a little while after booting. Until then /dev/urandom can be
- * guessed, and a key made from it would be no secret. */
-static psa_status_t t2_crypto_ready(void) {
-#if defined(__linux__) && defined(SYS_getrandom)
-    uint8_t byte;
-
-    while (syscall(SYS_getrandom, &byte, sizeof(byte), 0) < 0 && errno == EINTR) {
-    }
-#endif
-
-    return psa_crypto_init();
-}
-
 /* context() */
 static JSValue t2_tls_new_ctx(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     T2_LOCAL(obj, ctx, JS_NewObjectClass(ctx, t2_tls_ctx_class_id));
@@ -328,7 +308,7 @@ static JSValue t2_tls_new_ctx(JSContext *ctx, JSValue this_val, int argc, JSValu
         return JS_EXCEPTION;
     }
 
-    if (t2_crypto_ready() != PSA_SUCCESS) {
+    if (t2_crypto_ready() != 0) {
         return JS_ThrowInternalError(ctx, "no source of random numbers");
     }
 
@@ -363,7 +343,7 @@ static void t2_credential_end(t2_credential_t *c) {
 
 static int t2_credential_get(JSContext *ctx, JSValue value, t2_credential_t *out) {
     size_t length;
-    const uint8_t *bytes = JS_GetUint8Array(ctx, &length, value);
+    const uint8_t *bytes = t2_bytes(ctx, &length, value);
 
     if (!bytes) {
         return -1;
@@ -596,7 +576,7 @@ static JSValue t2_tls_ctx_set_ticket_keys(JSContext *ctx, JSValue this_val, int 
         return JS_EXCEPTION;
     }
 
-    const uint8_t *keys = JS_GetUint8Array(ctx, &length, argv[0]);
+    const uint8_t *keys = t2_bytes(ctx, &length, argv[0]);
 
     if (!keys) {
         return JS_EXCEPTION;
@@ -657,7 +637,7 @@ static JSValue t2_tls_ctx_issuers(JSContext *ctx, JSValue this_val, int argc, JS
         return JS_EXCEPTION;
     }
 
-    const uint8_t *der = JS_GetUint8Array(ctx, &length, argv[0]);
+    const uint8_t *der = t2_bytes(ctx, &length, argv[0]);
 
     if (!der) {
         return JS_EXCEPTION;
@@ -1254,7 +1234,7 @@ static int t2_tls_bytes(JSContext *ctx, JSValue options, const char *name, uint8
         return 0;
     }
 
-    const uint8_t *bytes = JS_GetUint8Array(ctx, length, value);
+    const uint8_t *bytes = t2_bytes(ctx, length, value);
 
     if (!bytes) {
         return -1;
@@ -1519,7 +1499,7 @@ static JSValue t2_tls_feed(JSContext *ctx, JSValue this_val, int argc, JSValue *
         return JS_EXCEPTION;
     }
 
-    const uint8_t *bytes = JS_GetUint8Array(ctx, &length, argv[0]);
+    const uint8_t *bytes = t2_bytes(ctx, &length, argv[0]);
 
     if (!bytes) {
         return JS_EXCEPTION;
@@ -1663,7 +1643,7 @@ static JSValue t2_tls_write(JSContext *ctx, JSValue this_val, int argc, JSValue 
         return JS_EXCEPTION;
     }
 
-    const uint8_t *bytes = JS_GetUint8Array(ctx, &length, argv[0]);
+    const uint8_t *bytes = t2_bytes(ctx, &length, argv[0]);
 
     if (!bytes) {
         return JS_EXCEPTION;
@@ -1730,7 +1710,7 @@ static JSValue t2_tls_resume(JSContext *ctx, JSValue this_val, int argc, JSValue
         return JS_EXCEPTION;
     }
 
-    const uint8_t *bytes = JS_GetUint8Array(ctx, &length, argv[0]);
+    const uint8_t *bytes = t2_bytes(ctx, &length, argv[0]);
 
     if (!bytes) {
         return JS_EXCEPTION;
@@ -1915,7 +1895,7 @@ static JSValue t2_tls_export(JSContext *ctx, JSValue this_val, int argc, JSValue
         return JS_ThrowRangeError(ctx, "length is out of range");
     }
 
-    if (!JS_IsUndefined(argv[2]) && !(context = JS_GetUint8Array(ctx, &context_length, argv[2]))) {
+    if (!JS_IsUndefined(argv[2]) && !(context = t2_bytes(ctx, &context_length, argv[2]))) {
         return JS_EXCEPTION;
     }
 
@@ -1974,7 +1954,7 @@ static JSValue t2_tls_digest(JSContext *ctx, JSValue this_val, int argc, JSValue
         return JS_EXCEPTION;
     }
 
-    const uint8_t *bytes = JS_GetUint8Array(ctx, &length, argv[1]);
+    const uint8_t *bytes = t2_bytes(ctx, &length, argv[1]);
 
     if (!bytes) {
         return JS_EXCEPTION;
@@ -2002,7 +1982,7 @@ static JSValue t2_tls_random(JSContext *ctx, JSValue this_val, int argc, JSValue
         return JS_ThrowRangeError(ctx, "too many bytes");
     }
 
-    if (t2_crypto_ready() != PSA_SUCCESS || psa_generate_random(bytes, length) != PSA_SUCCESS) {
+    if (t2_crypto_ready() != 0 || psa_generate_random(bytes, length) != PSA_SUCCESS) {
         return JS_ThrowInternalError(ctx, "no source of random numbers");
     }
 

@@ -206,21 +206,64 @@ function invalidArgTypeHelper(input) {
     return ` Received type ${typeof input} (${inspected})`;
 }
 
-// Node's warning machinery is not implemented here, and a test that needs it
-// should fail rather than pass vacuously — so record the expectation and let
-// the missing warning be the failure.
-const expectedWarnings = [];
+// As Node's own common.expectWarning: every warning must have been expected, in
+// order, and every expected warning must arrive.
+let catchWarning;
 
-function expectWarning(nameOrMap, expected) {
-    expectedWarnings.push(typeof nameOrMap === 'string' ? [nameOrMap, expected] : nameOrMap);
+function expectedWarning(name, expected, code) {
+    if (typeof expected === 'string') {
+        expected = [[expected, code]];
+    } else if (!Array.isArray(expected)) {
+        expected = Object.entries(expected).map(([a, b]) => [b, a]);
+    } else if (expected.length !== 0 && !Array.isArray(expected[0])) {
+        expected = [[expected[0], expected[1]]];
+    }
+
+    if (name === 'DeprecationWarning') {
+        expected.forEach(([, code]) => assert(code, `Missing deprecation code: ${expected}`));
+    }
+
+    return mustCall(warning => {
+        const expectedProperties = expected.shift();
+
+        if (!expectedProperties) {
+            assert.fail(`Unexpected extra warning received: ${warning}`);
+        }
+
+        const [message, code] = expectedProperties;
+
+        assert.strictEqual(warning.name, name);
+
+        if (typeof message === 'string') {
+            assert.strictEqual(warning.message, message);
+        } else {
+            assert.match(warning.message, message);
+        }
+
+        assert.strictEqual(warning.code, code);
+    }, expected.length);
 }
 
-process.on('exit', code => {
-    if (code === 0 && expectedWarnings.length > 0 && !process.__sawWarning) {
-        console.error('Expected a process warning; this runtime does not implement process.emitWarning.');
-        process.exit(1);
+function expectWarning(nameOrMap, expected, code) {
+    if (catchWarning === undefined) {
+        catchWarning = {};
+        process.on('warning', warning => {
+            if (!catchWarning[warning.name]) {
+                throw new TypeError(`"${warning.name}" was triggered without being expected.\n${inspect(warning)}`);
+            }
+
+            catchWarning[warning.name](warning);
+        });
     }
-});
+
+    if (typeof nameOrMap === 'string') {
+        catchWarning[nameOrMap] = expectedWarning(nameOrMap, expected, code);
+    } else {
+        Object.keys(nameOrMap).forEach(name => {
+            catchWarning[name] = expectedWarning(name, nameOrMap[name]);
+        });
+    }
+}
 
 // --- platform predicates -----------------------------------------------------
 

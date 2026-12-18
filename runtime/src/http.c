@@ -708,7 +708,7 @@ static JSValue t2_http_execute(JSContext *ctx, JSValue this_val, int argc, JSVal
         return JS_EXCEPTION;
     }
 
-    uint8_t *data = JS_GetUint8Array(ctx, &length, argv[0]);
+    uint8_t *data = t2_bytes(ctx, &length, argv[0]);
 
     if (!data) {
         return JS_EXCEPTION;

@@ -357,7 +357,7 @@ static JSValue t2_fs_bytes(JSContext *ctx, JSValue *argv, t2_fs_bytes_fn fn) {
     /* Last of the arguments, because converting the others can run JS, and a
      * pointer taken before that may not be good after it. */
     size_t buf_len;
-    uint8_t *bytes = JS_GetUint8Array(ctx, &buf_len, argv[1]);
+    uint8_t *bytes = t2_bytes(ctx, &buf_len, argv[1]);
 
     if (!bytes) {
         return JS_EXCEPTION;

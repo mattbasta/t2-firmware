@@ -54,6 +54,10 @@ and that JS can close the handle, re-enter the same function, or detach the
 buffer. So:
 
 - Convert every other argument first and take a pointer into a buffer last.
+- Take it with `t2_bytes`, not `JS_GetUint8Array`. For a view that follows a
+  resizable buffer the engine reports the length the view began with, and after
+  a `resize()` smaller that is past the end of what is allocated. `net` sent
+  32 KB of the heap that way. `t2_bytes` never says more than the buffer holds.
 - If JS can run while you or libuv still hold that pointer, pin the buffer with
   `t2_pin_bytes`, and `t2_unpin` it when done. Holding a reference is not enough:
   it keeps the object, not its memory.

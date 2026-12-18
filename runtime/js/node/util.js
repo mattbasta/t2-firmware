@@ -389,22 +389,36 @@ function inherits(ctor, superCtor) {
     Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
 }
 
+// One warning for each code, however many functions carry it.
+const deprecationsWarned = new Set();
+
 function deprecate(fn, message, code) {
     let warned = false;
 
-    return function deprecated(...args) {
-        if (!warned) {
+    function deprecated(...args) {
+        if (!warned && !process.noDeprecation) {
             warned = true;
 
-            if (typeof process !== 'undefined' && process.emitWarning) {
+            if (code === undefined || !deprecationsWarned.has(code)) {
+                deprecationsWarned.add(code);
                 process.emitWarning(message, 'DeprecationWarning', code);
-            } else {
-                console.error(message);
             }
         }
 
-        return fn.apply(this, args);
-    };
+        return new.target ? Reflect.construct(fn, args, new.target) : fn.apply(this, args);
+    }
+
+    // What was deprecated may be a class: the wrapper stands in for it, so that
+    // its statics are found and `instanceof` the wrapper still holds.
+    Object.setPrototypeOf(deprecated, fn);
+
+    if (fn.prototype) {
+        deprecated.prototype = fn.prototype;
+    }
+
+    Object.defineProperty(deprecated, 'length', Object.getOwnPropertyDescriptor(fn, 'length'));
+
+    return deprecated;
 }
 
 // --- types ------------------------------------------------------------------

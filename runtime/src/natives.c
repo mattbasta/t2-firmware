@@ -269,7 +269,7 @@ static JSValue t2_write_sync(JSContext *ctx, JSValue this_val, int argc, JSValue
     if (JS_IsString(argv[1])) {
         data = text.str = JS_ToCStringLen(ctx, &len, argv[1]);
     } else {
-        data = (const char *) JS_GetUint8Array(ctx, &len, argv[1]);
+        data = (const char *) t2_bytes(ctx, &len, argv[1]);
     }
 
     if (!data) {
@@ -486,6 +486,7 @@ void t2_register_natives(JSContext *ctx) {
     t2_register_os(ctx, natives);
     t2_register_http(ctx, natives);
     t2_register_tls(ctx, natives);
+    t2_register_crypto(ctx, natives);
 
     JS_SetPropertyStr(ctx, global, "__t2native", natives);
 

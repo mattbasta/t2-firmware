@@ -67,6 +67,14 @@ void t2_register_http(JSContext *ctx, JSValue natives);
 /* mbedTLS, behind node:tls. See runtime/src/tls.c. */
 void t2_register_tls(JSContext *ctx, JSValue natives);
 
+/* Digests, key derivation and random bytes, behind node:crypto. See
+ * runtime/src/crypto.c. */
+void t2_register_crypto(JSContext *ctx, JSValue natives);
+
+/* Starts mbedTLS's random numbers, waiting first for the kernel to have some.
+ * 0, or -1 when there is no source of them. */
+int t2_crypto_ready(void);
+
 /* Reports an exception that escaped a callback invoked from inside a libuv
  * callback, where there is nowhere to throw it. */
 void t2_report_exception(JSContext *ctx, const char *where);

@@ -572,7 +572,7 @@ static JSValue t2_handle_write(JSContext *ctx, JSValue this_val, int argc, JSVal
     for (; pinned < count; pinned++) {
         T2_LOCAL(item, ctx, JS_GetPropertyUint32(ctx, argv[0], pinned));
         size_t len;
-        uint8_t *bytes = JS_GetUint8Array(ctx, &len, item);
+        uint8_t *bytes = t2_bytes(ctx, &len, item);
 
         if (!bytes || t2_pin_bytes(ctx, &pins[pinned], item)) {
             break;

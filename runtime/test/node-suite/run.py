@@ -66,7 +66,8 @@ def flags_for(test_path):
         if line.startswith("// Flags:"):
             flags += line[len("// Flags:"):].split()
 
-    flags = [f for f in flags if f.startswith(("--max-http-header-size=", "--insecure-http-parser", "--tls-"))]
+    flags = [f for f in flags if f.startswith(("--max-http-header-size=", "--insecure-http-parser", "--tls-",
+                                               "--pending-deprecation"))]
 
     return flags if "--insecure-http-parser" in flags else ["--no-insecure-http-parser"] + flags
 
@@ -192,7 +193,7 @@ def main():
     ap.add_argument("node", help="path to the runtime, or a wrapper command in quotes")
     ap.add_argument("patterns", nargs="*", default=["fs", "net", "child-process", "os", "process", "console", "stdout", "stdio", "signal",
                                                          "stream", "stream2", "stream3", "event-emitter", "events", "http",
-                                                         "tls", "https"],
+                                                         "tls", "https", "crypto"],
                     help="test-<pattern>-* groups to run "
                          "(default: every group with a module behind it)")
     ap.add_argument("--timeout", type=int, default=60)

@@ -85,7 +85,49 @@ try {
     fail++;
     console.log('FAIL out-of-range read did not throw');
 } catch (err) {
-    eq(err.code, 'ERR_OUT_OF_RANGE', 'bounds check');
+    eq(err.code, 'ERR_BUFFER_OUT_OF_BOUNDS', 'a read wider than the buffer');
+}
+
+for (const [read, code, label] of [
+    [() => Buffer.alloc(8).readUInt32LE(6), 'ERR_OUT_OF_RANGE', 'a read past the end'],
+    [() => Buffer.alloc(8).readUInt32LE(-1), 'ERR_OUT_OF_RANGE', 'a read before the start'],
+    [() => Buffer.alloc(8).readUInt32LE(1.5), 'ERR_OUT_OF_RANGE', 'a read at half an offset'],
+    [() => Buffer.alloc(8).readUInt32LE('1'), 'ERR_INVALID_ARG_TYPE', 'a read at a string'],
+    [() => Buffer.alloc(2).writeUInt32LE(1, 0), 'ERR_BUFFER_OUT_OF_BOUNDS', 'a write wider than the buffer'],
+    [() => Buffer.alloc(0).readUInt8(0), 'ERR_BUFFER_OUT_OF_BOUNDS', 'a read of nothing']
+]) {
+    try {
+        read();
+        fail++;
+        console.log('FAIL', label, 'did not throw');
+    } catch (err) {
+        eq(err.code, code, label);
+    }
+}
+
+// Hex, both ways, with what Node puts up with.
+eq(Buffer.from('abc', 'hex').length, 1, 'hex with a digit left over');
+eq(Buffer.from('abzz12', 'hex').toString('hex'), 'ab', 'hex stops at what is not hex');
+eq(Buffer.from('AbCd', 'hex').toString('hex'), 'abcd', 'hex in either case');
+eq(Buffer.from('', 'hex').length, 0, 'no hex at all');
+eq(Buffer.from('00ff7f80', 'hex').join(), '0,255,127,128', 'hex to bytes');
+eq(Buffer.from([0, 255, 127, 128]).toString('hex'), '00ff7f80', 'bytes to hex');
+eq(Buffer.from([1, 2, 3, 4]).toString('hex', 1, 3), '0203', 'part of a buffer to hex');
+eq(Buffer.alloc(0).toString('hex'), '', 'nothing to hex');
+eq(Buffer.alloc(3000, 0xa5).toString('hex'), 'a5'.repeat(3000), 'a long run to hex');
+eq(Buffer.from('a5'.repeat(3000), 'hex').length, 3000, 'and back');
+
+// A Buffer over shared memory is a window on it, as over any ArrayBuffer.
+{
+    const shared = new SharedArrayBuffer(16);
+    const view = Buffer.from(shared, 4, 8);
+
+    eq(view.buffer === shared, true, 'Buffer.from(SharedArrayBuffer) shares it');
+    eq(`${view.byteOffset},${view.length}`, '4,8', 'at the offset and length given');
+    view.fill(7);
+    eq(new Uint8Array(shared).join(''), '0000777777770000', 'and writes through, inside its window');
+    eq(Buffer.from(shared).length, 16, 'all of it by default');
+    eq(Buffer.byteLength(shared), 16, 'Buffer.byteLength(SharedArrayBuffer)');
 }
 
 console.log(fail === 0 ? 'BUFFER: all pass' : `BUFFER: ${fail} FAILURES`);

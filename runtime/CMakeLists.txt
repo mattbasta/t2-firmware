@@ -72,6 +72,7 @@ add_executable(t2-node
     src/os.c
     src/http.c
     src/tls.c
+    src/crypto.c
     deps/llhttp/src/api.c
     deps/llhttp/src/http.c
     deps/llhttp/src/llhttp.c

@@ -191,6 +191,78 @@ async function detachingABufferInUse() {
 // A parser fed again from inside its own callback. llhttp keeps its place in the
 // parser, and used to come back in the middle of a word it was no longer
 // matching. Whole messages are read; part of one cannot be.
+// A view made without a length follows its buffer. The engine tells native code
+// the size it began with, so after resize() to something smaller every native
+// function that took its word read or wrote past the end. net sent the heap.
+async function aBufferThatShrank() {
+    const sent = async make => {
+        const server = net.createServer().listen(0, '127.0.0.1');
+
+        await new Promise(resolve => server.on('listening', resolve));
+
+        const received = new Promise(resolve => server.on('connection', socket => {
+            const chunks = [];
+
+            socket.on('data', chunk => chunks.push(chunk));
+            socket.on('end', () => resolve(Buffer.concat(chunks)));
+        }));
+        const client = net.connect(server.address().port, '127.0.0.1');
+
+        await new Promise(resolve => client.on('connect', resolve));
+        client.end(make());
+
+        const bytes = await received;
+
+        server.close();
+
+        return `${bytes.length} ${bytes.toString('latin1').replace(/A/g, '')}`;
+    };
+
+    const shrunk = (wrap, to) => () => {
+        const memory = new ArrayBuffer(1 << 16, { maxByteLength: 1 << 16 });
+        const view = wrap(memory);
+
+        view.fill(65);
+        memory.resize(to);
+
+        return view;
+    };
+
+    eq(await sent(shrunk(memory => Buffer.from(memory), 8)), '8 ', 'RESIZED: a Buffer that shrank is sent at the size it is');
+    eq(await sent(shrunk(memory => new Uint8Array(memory), 8)), '8 ', 'RESIZED: a Uint8Array that shrank likewise');
+    eq(await sent(shrunk(memory => Buffer.from(memory), 0)), '0 ', 'RESIZED: down to nothing');
+    eq(await sent(shrunk(memory => Buffer.from(memory, 4), 8)), '4 ', 'RESIZED: from an offset');
+
+    const file = path.join(os.tmpdir(), `t2-native-resized-${process.pid}`);
+    const view = shrunk(memory => Buffer.from(memory), 8)();
+
+    try {
+        fs.writeFileSync(file, view);
+        eq(fs.readFileSync(file, 'latin1'), 'AAAAAAAA', 'RESIZED: written to a file at the size it is');
+        fs.writeFileSync(file, Buffer.alloc(64, 'b'));
+
+        const fd = fs.openSync(file, 'r');
+
+        eq(fs.readSync(fd, view), 8, 'RESIZED: read into at the size it is');
+        eq(thrown(() => fs.readSync(fd, view, 0, 64, 0)), 'ERR_OUT_OF_RANGE', 'RESIZED: and no further');
+        fs.closeSync(fd);
+        eq(view.toString('latin1'), 'bbbbbbbb', 'RESIZED: with what was read');
+    } finally {
+        fs.unlinkSync(file);
+    }
+
+    const tlsPair = tlsOver(chunk => chunk);
+    const got = new Promise(resolve => tlsPair.server.once('data', resolve));
+
+    tlsPair.server.on('error', () => {});
+    tlsPair.client.on('error', () => {});
+    await new Promise(resolve => tlsPair.client.once('secureConnect', resolve));
+    tlsPair.client.write(shrunk(memory => Buffer.from(memory), 8)());
+    eq((await got).toString('latin1'), 'AAAAAAAA', 'RESIZED: sent over TLS at the size it is');
+    tlsPair.client.destroy();
+    tlsPair.server.destroy();
+}
+
 function parsingInsideAParse() {
     const { HTTPParser } = require('_http_common');
     const parser = new HTTPParser();
@@ -391,6 +463,133 @@ async function aTlsHandleUsedBadly() {
     await turn(20);
 }
 
+// node:crypto's digests are objects of runtime/src/crypto.c, one symbol away from
+// any program that has a Hash.
+async function aDigestUsedBadly() {
+    const crypto = require('crypto');
+    const cp = require('child_process');
+    const stateOf = object => object[Object.getOwnPropertySymbols(object)
+        .find(symbol => symbol.description === 'kHandle')].state;
+    const hex = bytes => Buffer.from(bytes).toString('hex');
+    const abc = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    const nothing = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    const junk = [undefined, null, -1, 2 ** 40, 'text', {}, [], () => {}, new Uint16Array(4), new ArrayBuffer(8),
+        new DataView(new ArrayBuffer(8))];
+
+    const state = stateOf(crypto.createHash('sha256'));
+    const keyed = stateOf(crypto.createHmac('sha256', 'key'));
+    const proto = Object.getPrototypeOf(state);
+
+    eq(typeof state.update, 'function', 'CRYPTO: the digest behind a Hash can be reached');
+
+    for (const bad of junk) {
+        eq(thrown(() => state.update(bad)), 'TypeError', `CRYPTO: update(${typeof bad}) on the digest itself`);
+        thrown(() => keyed.update(bad));
+
+        for (const method of ['update', 'digest', 'copy']) {
+            eq(thrown(() => proto[method].call(bad, Buffer.alloc(1))), 'TypeError', `CRYPTO: ${method}() of something else`);
+        }
+    }
+
+    eq(thrown(() => proto.update.call(proto, Buffer.alloc(1))), 'TypeError', 'CRYPTO: update() of the prototype');
+    eq(thrown(() => keyed.copy()), 'TypeError', 'CRYPTO: an HMAC is not copied');
+    state.update(Buffer.from('abc'));
+    eq(hex(state.copy().digest()), abc, 'CRYPTO: a copy has what was given, and none of the junk');
+    eq(hex(state.digest()), abc, 'CRYPTO: and so has what it was copied from');
+
+    for (const method of ['update', 'digest', 'copy']) {
+        eq(thrown(() => state[method](Buffer.alloc(1))), 'TypeError', `CRYPTO: ${method}() after the digest was taken`);
+    }
+
+    keyed.digest();
+    eq(thrown(() => keyed.digest()), 'TypeError', 'CRYPTO: an HMAC is taken once');
+    eq(thrown(() => keyed.update(Buffer.alloc(1))), 'TypeError', 'CRYPTO: and not added to after');
+
+    // Memory that has gone, and memory that has shrunk.
+    const gone = new Uint8Array(64).fill(1);
+
+    gone.buffer.transfer();
+    eq(crypto.createHash('sha256').update(gone).digest('hex'), nothing, 'CRYPTO: a detached buffer has no bytes to hash');
+    eq(crypto.hash('sha256', gone), nothing, 'CRYPTO: in one shot either');
+    eq(thrown(() => crypto.createHmac('sha256', gone).update(gone).digest()), 'nothing', 'CRYPTO: nor to key an HMAC');
+    eq(crypto.timingSafeEqual(gone, new Uint8Array(0)), true, 'CRYPTO: it equals nothing');
+    eq(thrown(() => crypto.randomFillSync(gone)), 'nothing', 'CRYPTO: and there is nothing of it to fill');
+    eq(thrown(() => crypto.pbkdf2Sync(gone, gone, 2, 16, 'sha256')), 'nothing', 'CRYPTO: PBKDF2 from a detached buffer');
+    eq(thrown(() => crypto.hkdfSync('sha256', gone, gone, gone, 16)), 'nothing', 'CRYPTO: HKDF from one');
+
+    const resizable = new ArrayBuffer(64, { maxByteLength: 128 });
+    const tracking = new Uint8Array(resizable);
+
+    tracking.set(Buffer.from('abc'));
+    resizable.resize(3);
+    eq(crypto.hash('sha256', tracking), abc, 'CRYPTO: a view that shrank is hashed at the size it is');
+    resizable.resize(128);
+    crypto.randomFillSync(tracking);
+    eq(tracking.subarray(64).some(byte => byte !== 0), true, 'CRYPTO: and one that grew is filled to the size it is');
+    resizable.resize(0);
+    eq(crypto.hash('sha256', tracking), nothing, 'CRYPTO: down to nothing');
+
+    // A fixed view of a buffer that shrank from under it is out of bounds.
+    const shrinking = new ArrayBuffer(64, { maxByteLength: 64 });
+    const fixed = new Uint8Array(shrinking, 32, 32);
+
+    shrinking.resize(16);
+    eq(crypto.hash('sha256', fixed), nothing, 'CRYPTO: a view left outside its buffer has no bytes');
+    eq(thrown(() => crypto.randomFillSync(fixed)), 'nothing', 'CRYPTO: and none to fill');
+
+    // What PBKDF2 reads is its own from the moment it is asked.
+    const password = new Uint8Array(Buffer.from('password'));
+    const salt = new Uint8Array(Buffer.from('salt'));
+    const derived = new Promise(resolve => crypto.pbkdf2(password, salt, 20000, 32, 'sha256', (err, key) => resolve(key)));
+
+    password.buffer.transfer();
+    salt.fill(0);
+    eq(hex(await derived), hex(crypto.pbkdf2Sync('password', 'salt', 20000, 32, 'sha256')),
+        'CRYPTO: PBKDF2 is not disturbed by what becomes of its inputs');
+
+    // Digests begun and dropped, for the collector to find.
+    for (let round = 0; round < 5000; round++) {
+        crypto.createHash('sha512').update('x');
+        crypto.createHmac('sha1', 'k').update('x');
+        crypto.createHash('sha3-256').copy();
+    }
+
+    // Callbacks that throw, from the loop and from the threadpool's return.
+    const caught = [];
+    const onUncaught = err => caught.push(err.message);
+
+    const throwing = (name, start) => new Promise(resolve => start(() => {
+        setImmediate(resolve);
+
+        throw new Error(`from ${name}`);
+    }));
+
+    process.on('uncaughtException', onUncaught);
+    await Promise.all([
+        throwing('randomBytes', callback => crypto.randomBytes(8, callback)),
+        throwing('pbkdf2', callback => crypto.pbkdf2('p', 's', 10, 8, 'sha1', callback)),
+        throwing('hkdf', callback => crypto.hkdf('sha1', 'k', 's', 'i', 8, callback))
+    ]);
+    process.removeListener('uncaughtException', onUncaught);
+    eq(caught.sort().join(), 'from hkdf,from pbkdf2,from randomBytes', 'CRYPTO: a callback that throws is an uncaught exception');
+
+    // Leaving with derivations at work on other threads. Node waits for the ones
+    // that have started and so does this, so they are sized for the board.
+    const leaving = cp.spawnSync(process.execPath, ['-e', `
+        const crypto = require('crypto');
+
+        for (let n = 0; n < 8; n++) {
+            crypto.pbkdf2('password', 'salt', 5000, 64, 'sha512', () => console.log('finished'));
+        }
+
+        console.log('leaving');
+        process.exit(0);
+    `], { encoding: 'utf8' });
+
+    eq(`${leaving.status} ${leaving.signal} ${leaving.stdout.trim()}`, '0 null leaving',
+        `CRYPTO: exit with PBKDF2 at work${leaving.stderr ? `: ${leaving.stderr.slice(0, 300)}` : ''}`);
+}
+
 async function methodsInAnyOrder() {
     const seed = Number(process.env.T2_SEED) || Date.now() % 1e9;
     let state = seed;
@@ -518,9 +717,11 @@ async function main() {
         replacingTheCallbackThatIsRunning,
         aHandleAfterItClosed,
         detachingABufferInUse,
+        aBufferThatShrank,
         parsingInsideAParse,
         aTlsConnectionUnderAttack,
         aTlsHandleUsedBadly,
+        aDigestUsedBadly,
         methodsInAnyOrder
     ]) {
         // Forgetting a callback looks like waiting for ever. The longest of these

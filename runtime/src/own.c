@@ -41,6 +41,34 @@ void t2_call(JSContext *ctx, JSValue func, int argc, JSValue *argv, const char *
     }
 }
 
+uint8_t *t2_bytes(JSContext *ctx, size_t *length, JSValueConst view) {
+    size_t offset;
+    size_t held;
+    uint8_t *bytes = JS_GetUint8Array(ctx, length, view);
+
+    if (!bytes) {
+        return NULL;
+    }
+
+    T2_LOCAL(buffer, ctx, JS_GetTypedArrayBuffer(ctx, view, &offset, NULL, NULL));
+
+    /* Neither can fail for what JS_GetUint8Array has just accepted, but a length
+     * that was not checked is not one to hand on. */
+    if (JS_IsException(buffer) || !JS_GetArrayBuffer(ctx, &held, buffer)) {
+        *length = 0;
+
+        return NULL;
+    }
+
+    size_t left = held > offset ? held - offset : 0;
+
+    if (*length > left) {
+        *length = left;
+    }
+
+    return bytes;
+}
+
 /* Every buffer C is using right now; see own.h. Rarely more than a few. */
 static t2_pin_t t2_pins = { &t2_pins, &t2_pins, JS_UNDEFINED };
 
