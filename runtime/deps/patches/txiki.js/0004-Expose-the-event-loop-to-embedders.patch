@@ -1,7 +1,7 @@
 From d6b37e3a255f2c43d5ae26189926349200e73933 Mon Sep 17 00:00:00 2001
 From: Matt Basta <mattbasta@mac.lan>
 Date: Tue, 8 Sep 2026 22:37:52 -0400
-Subject: [PATCH 4/4] Expose the event loop to embedders
+Subject: [PATCH 4/5] Expose the event loop to embedders
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -58,5 +58,5 @@ index a070f3f4..549c088d 100644
  void TJS_Stop(TJSRuntime *qrt);
  
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

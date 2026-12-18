@@ -197,8 +197,31 @@ Promise.resolve().then(() => order.push('promise'));
 process.nextTick(() => order.push('tick'));
 order.push('sync');
 
+// A script that fires an event is still running, so promise jobs wait for it.
+const fired = [];
+const target = new EventTarget();
+const controller = new AbortController();
+
+target.addEventListener('x', () => {
+    fired.push(1);
+    Promise.resolve().then(() => fired.push(3));
+});
+target.addEventListener('x', () => {
+    fired.push(2);
+    Promise.resolve().then(() => fired.push(4));
+});
+target.dispatchEvent(new Event('x'));
+eq(fired.join(','), '1,2', 'no promise job runs inside dispatchEvent()');
+
+controller.signal.addEventListener('abort', () => {
+    Promise.resolve().then(() => fired.push('job'));
+});
+controller.abort();
+fired.push('after abort()');
+
 process.on('exit', code => {
     eq(order.join(','), 'sync,tick,promise,timeout,immediate', 'callback ordering');
+    eq(fired.join(','), '1,2,after abort(),3,4,job', 'promise jobs from listeners run after the script that fired the event');
     eq(code, fail === 0 ? 0 : 1, 'exit event receives the code');
     console.log(fail === 0 ? 'PROCESS: all pass' : `PROCESS: ${fail} FAILURES`);
 });

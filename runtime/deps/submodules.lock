@@ -1,2 +1,2 @@
 # git submodule pins under runtime/deps/ — written by scripts/deps-check.py --snapshot
-d6b37e3a255f2c43d5ae26189926349200e73933 runtime/deps/txiki.js
+f05708a86c28ce98d6ecd33b918b7aa3ad65669a runtime/deps/txiki.js

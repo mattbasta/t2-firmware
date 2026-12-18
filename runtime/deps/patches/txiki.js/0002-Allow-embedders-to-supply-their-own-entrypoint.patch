@@ -1,7 +1,7 @@
 From f6a055228357edaa28d2950720b608e528a7c4b8 Mon Sep 17 00:00:00 2001
 From: Matt Basta <mattbasta@mac.lan>
 Date: Mon, 7 Sep 2026 19:43:59 -0400
-Subject: [PATCH 2/4] Allow embedders to supply their own entrypoint
+Subject: [PATCH 2/5] Allow embedders to supply their own entrypoint
 
 TJS_Run() always evaluates the built-in CLI bundle, so a program that links
 libtjs_core cannot start anywhere but txiki's own command line without
@@ -68,5 +68,5 @@ index 8c33bab0..5635d842 100644
  
      if (ret != 0) {
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

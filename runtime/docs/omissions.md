@@ -125,11 +125,11 @@ do not do here is what the rest of the runtime lacks:
   `listenerCount(target)` and `getMaxListeners(target)` know about
   `EventEmitter`s only; the `EventTarget` is txiki's and keeps its listeners to
   itself.
-- **Microtasks run inside `dispatchEvent`.** txiki drains the promise queue after
-  each `EventTarget` listener, including when a script called `dispatchEvent()`
-  or `AbortController.abort()` itself. Node does not, so a promise callback can
-  run here in the middle of the function that called `abort()`. It is a defect,
-  not a decision: the fix belongs in the txiki fork.
+- **Promise jobs never run between the listeners of one event.** That is Node's
+  order. A browser runs them there when it fired the event itself, rather than a
+  script calling `dispatchEvent()`. txiki ran them in both cases, the second
+  included, so a promise callback could run in the middle of the function that
+  called `abort()`. Fork patch 0005 stops it.
 
 ## HTTP
 

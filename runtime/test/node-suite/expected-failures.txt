@@ -566,7 +566,6 @@ test-tls-connect-hints-option.js AssertionError: { family: 0, hints: 512, all: t
 test-tls-connect-keepalive-nodelay.js Error: Cannot find module 'internal/net'
 test-tls-connect-memleak.js Error: Cannot find module 'async_hooks'
 test-tls-connect-stream-writes.js Error: error:SSL routines::no cipher match
-test-tls-connect-sync-lookup.js Mismatched noop function calls. Expected exactly 1, actual 0.
 test-tls-dhe.js Error: Cannot find module 'internal/crypto/util'
 test-tls-disable-renegotiation.js AssertionError: false strictEqual true
 test-tls-ecdh-multiple.js Error: Cannot find module 'crypto': it is a core module this runtime has not implemented yet — planned for Phase 3. See runtime/docs/phase3-plan.md.

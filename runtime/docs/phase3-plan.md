@@ -139,7 +139,7 @@ nothing to suspend and no callback that could free what is running.
 mbedTLS checks certificates and does not act on the result. `wrap.js` decides, as
 it does in Node, so `rejectUnauthorized: false` means the same.
 
-Of Node's 310 `tls` and `https` tests 189 pass and 6 skip themselves. The largest
+Of Node's 310 `tls` and `https` tests 190 pass and 6 skip themselves. The largest
 group of the rest wants `crypto`, which is next. Many others want something in
 [omissions.md](omissions.md#tls-and-https). A few are differences nobody has
 looked into; `test/node-suite/expected-failures.txt` has them all.
@@ -175,3 +175,25 @@ Measured on the board, with both ends in one process:
 The first request to a site on the internet took between 0.5 and 0.7 seconds. A
 server on the board is better off with an EC key than an RSA one. The binary is
 about 160 KB larger.
+
+## 7. Fork patch 0005: no promise jobs inside `dispatchEvent`
+
+txiki ran every waiting promise callback after each `EventTarget` listener. A
+browser does that only when no script is running, and here one always is,
+because txiki dispatches from JS. So a program that called `abort()` had promise
+callbacks run before `abort()` returned. A socket aborted from inside a
+synchronous `lookup` lost its `'error'` event that way.
+
+The patch makes `core.drainMicrotasks()` do nothing. It is in C, one function in
+`vm.c` and a test, so that txiki's bytecode bundle does not have to be rebuilt.
+The fork branch is `t2/v26.6.0+tessel.5`.
+
+The order is now Node's, which never runs promise jobs between the listeners of
+one event. It is not a browser's for an event the loop fires, such as a
+`WebSocket` message with two listeners. Node's `test-tls-connect-sync-lookup`
+passes with it and nothing else in the suite moved. None of txiki's own 380
+tests newly fails; the one that asserted the old order is rewritten.
+
+Unlike patches 0002 to 0004, this one changes behavior that upstream chose on
+purpose, in its commit `0b582683`. It would need a different shape to be offered
+upstream: a dispatch of its own for the polyfills, which does drain.
